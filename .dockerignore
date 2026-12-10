@@ -1,0 +1,17 @@
+.git
+.github
+.gitignore
+.env
+.env.example
+.DS_Store
+.server.pid
+.server.log
+.launchagent.*.log
+test/
+*.sh
+LICENSE
+package.json
+README.md
+compose.yaml
+Dockerfile
+.dockerignore

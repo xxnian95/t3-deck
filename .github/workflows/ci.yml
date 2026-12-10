@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Syntax & Script Checks
+        run: npm run check
+
+      - name: Run Unit & Integration Tests
+        run: npm test
+
+      - name: Verify Docker Build
+        run: docker build -t t3-deck:ci .

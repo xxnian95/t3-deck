@@ -1,0 +1,31 @@
+services:
+  t3-deck:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: t3-deck:latest
+    container_name: t3-deck
+    network_mode: "${T3_DECK_NETWORK_MODE:-bridge}"
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3774"
+      T3_HOME: "/data/t3"
+      T3_DOCKER: "1"
+      T3_REOPEN_ON_WAL_CHANGE: "1"
+    ports:
+      - "${T3_DECK_BIND:-127.0.0.1}:${PORT:-3774}:3774"
+    volumes:
+      - "${T3_USERDATA_DIR:-${HOME}/.t3/userdata}:/data/t3/userdata:ro"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

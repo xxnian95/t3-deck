@@ -1,0 +1,105 @@
+# T3 Deck
+
+A zero-dependency, read-only **Obsidian Glass** live dashboard (sticky-note wall) for **T3 Code**. It monitors your local T3 SQLite projection store over Server-Sent Events (SSE) and visualizes working, waiting, unread, read, settled, and scheduled threads cleanly in real time.
+
+## Features
+
+- **6 Color-Coded Sticky Note States**: Instant visual separation between **Attention** (amber/yellow), **Working** (cyan halo + live timer), **Done · Unread** (green halo), **Done · Read** (low-key charcoal/slate), **Settled / Snoozed** (collapsible tray), and **Archived**.
+- **Status-Only Stable Ordering**: Notes stay anchored in place during streaming tokens, tool calls, or background turns, and only reorder when a thread changes status or pin state.
+- **Obsidian Glass Studio UI**: Collapsible frosted-glass navigation rail (`[`), single-row header with live search (`/`), 3 wall groupings (**All Notes**, **By Status**, **By Project**), Dark/Light themes, optional sound/desktop transition alerts, and full `prefers-reduced-motion` support.
+- **Physics-Driven Motion**: Interruptible two-tier FLIP transitions, CSS `linear()` damped springs, GPU-composited halos/sweeps, shared sliding indicators, and subtle cursor-reactive glass specular catchlight.
+- **Deep Inspection Without Leaving the Wall**: Slide-over **Inspect** drawer (metadata, linked PRs/issues, plan checklist, subagents, turns, and message preview) plus a **Scheduled Tasks** drawer and one-click **Open ↗** deep-linking into T3 Desktop (`t3code://`), T3 Web, or Local Web.
+- **Zero Runtime Dependencies**: Built purely on Node.js 22 built-ins (`node:http`, `node:sqlite`) and vanilla browser ES modules/CSS.
+
+## Quick Start
+
+### Option 1: Docker Compose (Auto-Bootstraps with Docker Desktop)
+
+Runs in a hardened Linux container on `http://127.0.0.1:3774` with `restart: unless-stopped`, so opening Docker Desktop automatically starts the dashboard:
+
+```bash
+./docker-deploy.sh
+```
+
+Useful Compose commands (from the repository root):
+
+- Build & start (or rebuild after updates): `docker compose up -d --build`
+- Follow container logs: `docker compose logs -f`
+- Stop & disable auto-restart: `docker compose down`
+
+> **How deep links work in Docker mode**: Because Linux containers cannot invoke your host OS desktop launcher directly, `POST /api/open` returns `{ ok: true, mode: "client", url: "t3code://..." }` and the browser triggers your host `t3code://` handler directly.
+
+### Option 2: Native Node.js (macOS / Linux)
+
+Requires **Node.js `>=22.5.0`** (for built-in `node:sqlite`):
+
+```bash
+# Background launcher (macOS / Linux, opens browser automatically)
+./start.sh
+
+# Or run directly in foreground
+npm start
+```
+
+- Start without opening a browser tab: `./start.sh --no-open`
+- Stop background server: `./stop.sh`
+- Custom port: `PORT=3880 ./start.sh`
+
+### Option 3: macOS LaunchAgent (Native Auto-Start Without Docker)
+
+```bash
+./install-launchagent.sh
+```
+
+Remove the LaunchAgent anytime:
+
+```bash
+./uninstall-launchagent.sh
+```
+
+## Configuration
+
+Copy [`.env.example`](.env.example) to `.env` (optional) or export environment variables:
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `3774` | Dashboard HTTP listen / host port |
+| `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Server bind address inside process |
+| `T3_DECK_BIND` | `127.0.0.1` | Host interface mapped by Docker Compose (`127.0.0.1:3774:3774`) |
+| `T3_HOME` | `~/.t3` (`/data/t3` in Docker) | Base T3 directory containing `userdata/statev2.sqlite` |
+| `T3_DB_PATH` | `<T3_HOME>/userdata/statev2.sqlite` | Direct path override to SQLite DB |
+| `T3_USERDATA_DIR` | `${HOME}/.t3/userdata` | Host userdata directory mounted `:ro` into Docker |
+| `T3_REOPEN_ON_WAL_CHANGE` | `0` (`1` in Docker) | Reopen read-only handle when DB/WAL stats change across VirtioFS |
+| `T3_DECK_NETWORK_MODE` | `bridge` | Docker Compose network mode (avoids extra bridge subnet allocation) |
+
+## Keyboard Shortcuts
+
+- `/` — Focus search
+- `[` — Collapse / expand left sidebar rail
+- `Esc` — Close drawer, close mobile sidebar, or clear search
+- `1` / `2` / `3` — Switch between **All Notes**, **By Status**, and **By Project**
+
+## Security & Privacy
+
+- **Strictly Read-Only DB Access**: SQLite is opened with `{ readOnly: true }`, `PRAGMA query_only = ON`, and `PRAGMA temp_store = MEMORY`. Docker mounts `userdata` with `:ro`.
+- **Hardened Container**: Runs with `read_only: true` root filesystem, `cap_drop: [ALL]`, `no-new-privileges:true`, and loopback-only binding (`127.0.0.1`) by default.
+- **No Secret Leakage**: SQL queries explicitly omit sensitive columns (such as `webhook_token` and `webhook_secret` in `scheduled_tasks`).
+- **Validated Open Target**: `POST /api/open` only accepts `{ target: "new" }` or an existing `threadId` present in T3's SQLite store.
+
+## Development & Testing
+
+```bash
+# Syntax checks for server, client, and shell scripts
+npm run check
+
+# Run unit and synthetic SQLite + HTTP/SSE integration tests
+npm test
+```
+
+## Architecture
+
+- [`server.mjs`](server.mjs) — Native Node.js HTTP + SSE server and static asset handler
+- [`lib/t3-store.mjs`](lib/t3-store.mjs) — Read-only SQLite store, status classification, unread tracking, and status-entry timestamp computation
+- [`public/index.html`](public/index.html), [`public/app.css`](public/app.css), [`public/app.js`](public/app.js) — Obsidian Glass Studio frontend
+- [`Dockerfile`](Dockerfile), [`compose.yaml`](compose.yaml), [`docker-deploy.sh`](docker-deploy.sh) — Hardened Docker Desktop deployment
+- [`test/t3-store.test.mjs`](test/t3-store.test.mjs) — Unit, synthetic SQLite fixture, and HTTP/SSE integration test suite

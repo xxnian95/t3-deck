@@ -1,0 +1,15 @@
+# Local environment overrides
+.env
+
+# Runtime logs & pids
+.server.pid
+.server.log
+.launchagent.*.log
+
+# OS / editor artifacts
+.DS_Store
+node_modules/
+coverage/
+
+# Local databases (never commit userdata)
+*.sqlite*
