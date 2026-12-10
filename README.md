@@ -2,6 +2,14 @@
 
 A zero-dependency, read-only **Obsidian Glass** live dashboard (sticky-note wall) for **T3 Code**. It monitors your local T3 SQLite projection store over Server-Sent Events (SSE) and visualizes working, waiting, unread, read, settled, and scheduled threads cleanly in real time.
 
+![T3 Deck Obsidian Glass Wall](docs/screenshots/wall-dark.png)
+
+| Slide-Over Thread Inspector | Light Theme · By Status Shelves |
+| :---: | :---: |
+| ![T3 Deck Thread Inspector](docs/screenshots/inspector-dark.png) | ![T3 Deck Light Theme By Status](docs/screenshots/status-light.png) |
+
+*All screenshots above are generated from synthetic mock data.*
+
 ## Features
 
 - **6 Color-Coded Sticky Note States**: Instant visual separation between **Attention** (amber/yellow), **Working** (cyan halo + live timer), **Done · Unread** (green halo), **Done · Read** (low-key charcoal/slate), **Settled / Snoozed** (collapsible tray), and **Archived**.
@@ -103,3 +111,7 @@ npm test
 - [`public/index.html`](public/index.html), [`public/app.css`](public/app.css), [`public/app.js`](public/app.js) — Obsidian Glass Studio frontend
 - [`Dockerfile`](Dockerfile), [`compose.yaml`](compose.yaml), [`docker-deploy.sh`](docker-deploy.sh) — Hardened Docker Desktop deployment
 - [`test/t3-store.test.mjs`](test/t3-store.test.mjs) — Unit, synthetic SQLite fixture, and HTTP/SSE integration test suite
+
+## License
+
+[MIT](LICENSE)
