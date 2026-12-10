@@ -1,0 +1,222 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Git tag to release (e.g. v1.0.1)'
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate Tag & Package Version
+        id: meta
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            if (pkg.version !== process.argv[1]) {
+              console.error(`Version mismatch: tag=${process.argv[1]} package.json=${pkg.version}`);
+              process.exit(1);
+            }
+          ' "$VERSION"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Syntax & Script Checks
+        run: npm run check
+
+      - name: Run Unit & Integration Tests
+        run: npm test
+
+  github-release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping."
+            exit 0
+          fi
+          gh release create "$TAG" \
+            --repo "${{ github.repository }}" \
+            --title "$TAG" \
+            --generate-notes \
+            --verify-tag
+
+  docker-ghcr:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/t3-deck
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.verify.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.verify.outputs.tag }}
+            type=semver,pattern={{major}},value=${{ needs.verify.outputs.tag }}
+            type=raw,value=latest,enable=${{ !contains(needs.verify.outputs.tag, '-') }}
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  npm-publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::notice::NPM_TOKEN secret is not set; skipping npm publish."
+            exit 0
+          fi
+          npm whoami
+          if npm view "t3-deck@${VERSION}" version >/dev/null 2>&1; then
+            echo "t3-deck@${VERSION} is already published on npm; skipping."
+            exit 0
+          fi
+          npm publish --access public --provenance
+
+  homebrew-tap:
+    needs: [verify, github-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Bump xxnian95/homebrew-tap formula
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TAP_DEPLOY_KEY" ] && [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::Neither HOMEBREW_TAP_DEPLOY_KEY nor HOMEBREW_TAP_TOKEN is set; skipping Homebrew tap bump."
+            exit 0
+          fi
+
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          TARBALL_URL="https://github.com/${{ github.repository }}/archive/refs/tags/${TAG}.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 2 "$TARBALL_URL" -o "$WORK_DIR/src.tar.gz"
+          SHA256="$(sha256sum "$WORK_DIR/src.tar.gz" | awk '{print $1}')"
+
+          if [ -n "$TAP_DEPLOY_KEY" ]; then
+            printf '%s\n' "$TAP_DEPLOY_KEY" > "$WORK_DIR/deploy_key"
+            chmod 600 "$WORK_DIR/deploy_key"
+            export GIT_SSH_COMMAND="ssh -i $WORK_DIR/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+            git clone --depth 1 "git@github.com:xxnian95/homebrew-tap.git" "$WORK_DIR/tap"
+          else
+            git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/xxnian95/homebrew-tap.git" "$WORK_DIR/tap"
+          fi
+
+          cd "$WORK_DIR/tap"
+          node -e '
+            const fs = require("node:fs");
+            const [url, sha256] = process.argv.slice(1);
+            const file = "Formula/t3-deck.rb";
+            let text = fs.readFileSync(file, "utf8");
+            const urlRe = /^(\s*url\s+")[^"]+(")$/m;
+            const shaRe = /^(\s*sha256\s+")[^"]+(")$/m;
+            if (!urlRe.test(text) || !shaRe.test(text)) {
+              throw new Error("Could not find url/sha256 lines in Formula/t3-deck.rb");
+            }
+            text = text.replace(urlRe, `$1${url}$2`).replace(shaRe, `$1${sha256}$2`);
+            fs.writeFileSync(file, text, "utf8");
+          ' "$TARBALL_URL" "$SHA256"
+
+          if git diff --quiet Formula/t3-deck.rb; then
+            echo "Formula/t3-deck.rb already up to date for ${VERSION}."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/t3-deck.rb
+          git commit -m "chore(t3-deck): bump formula to ${VERSION}"
+          git push origin main

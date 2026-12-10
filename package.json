@@ -1,6 +1,6 @@
 {
   "name": "t3-deck",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Obsidian Glass sticky-note dashboard for T3 Code threads, subagents, scheduled tasks, and live execution status.",
   "type": "module",
   "license": "MIT",
@@ -9,9 +9,18 @@
     "type": "git",
     "url": "https://github.com/xxnian95/t3-deck.git"
   },
+  "bugs": {
+    "url": "https://github.com/xxnian95/t3-deck/issues"
+  },
   "bin": {
     "t3-deck": "./bin/t3-deck.mjs"
   },
+  "files": [
+    "bin/",
+    "lib/",
+    "public/",
+    "server.mjs"
+  ],
   "engines": {
     "node": ">=22.5.0"
   },

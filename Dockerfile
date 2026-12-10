@@ -1,5 +1,11 @@
 FROM node:22-alpine
 
+LABEL org.opencontainers.image.title="T3 Deck" \
+      org.opencontainers.image.description="Obsidian Glass live sticky-note dashboard for T3 Code" \
+      org.opencontainers.image.url="https://github.com/xxnian95/t3-deck" \
+      org.opencontainers.image.source="https://github.com/xxnian95/t3-deck" \
+      org.opencontainers.image.licenses="MIT"
+
 WORKDIR /app
 
 COPY server.mjs ./
