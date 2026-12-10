@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>T3 Deck — Live Demo</title>
+  <meta name="description" content="Zero-dependency, read-only Obsidian Glass live sticky-note dashboard for T3 Code." />
+  <meta property="og:title" content="T3 Deck — Live Sticky-Note Wall for T3 Code" />
+  <meta property="og:description" content="Monitor parallel AI coding agents in real time without switching windows. Zero runtime deps, strictly read-only SQLite + SSE." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://xxnian95.github.io/t3-deck/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/xxnian95/t3-deck/main/docs/screenshots/wall-dark.png" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23080b12'/%3E%3Crect x='5' y='5' width='10' height='10' rx='3' fill='%2322d3ee'/%3E%3Crect x='17' y='5' width='10' height='10' rx='3' fill='%23fbbf24'/%3E%3Crect x='5' y='17' width='10' height='10' rx='3' fill='%2334d399'/%3E%3Crect x='17' y='17' width='10' height='10' rx='3' fill='%23fb7185'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <div id="rail-backdrop" class="rail-backdrop hidden" aria-hidden="true"></div>
+
+    <!-- Left Frosted Glass Navigation Rail -->
+    <aside id="sidebar-rail" class="sidebar-rail" aria-label="Workspace Navigation">
+      <div class="rail-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <span class="note-sq-c"></span><span class="note-sq-a"></span>
+          <span class="note-sq-g"></span><span class="note-sq-r"></span>
+        </div>
+        <div class="brand-text">
+          <h1>T3 Deck</h1>
+          <div class="conn-meta">
+            <span id="conn-pill" class="conn-pill connecting" title="Live SQLite projection stream">
+              <span class="conn-dot"></span>
+              <span id="conn-label">Connecting…</span>
+            </span>
+            <span id="last-updated" class="last-updated">—</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="rail-section rail-status-nav" aria-label="Status Color Key & Filter">
+        <div class="rail-heading">Status</div>
+        <span class="rail-active-indicator" id="rail-active-indicator" aria-hidden="true"></span>
+        <button type="button" class="rail-item active" data-kpi="active" title="Show active & completed sticky notes (Settled tucked below)">
+          <span class="rail-item-left">
+            <span class="kpi-swatch swatch-all"></span>
+            <span class="kpi-name">All Active</span>
+          </span>
+          <span class="kpi-count" id="kpi-active">0</span>
+        </button>
+        <button type="button" class="rail-item kpi-attention is-empty" data-kpi="attention" title="Yellow / Amber: waiting on approval, user input, failed, or interrupted">
+          <span class="rail-item-left">
+            <span class="kpi-swatch swatch-attention"></span>
+            <span class="kpi-name">Attention</span>
+          </span>
+          <span class="kpi-count" id="kpi-attention">0</span>
+        </button>
+        <button type="button" class="rail-item kpi-working" data-kpi="working" title="Cyan aurora: actively running or queued threads">
+          <span class="rail-item-left">
+            <span class="kpi-swatch swatch-working"></span>
+            <span class="kpi-name">Working</span>
+          </span>
+          <span class="kpi-count" id="kpi-working">0</span>
+        </button>
+        <button type="button" class="rail-item kpi-done-unread" data-kpi="done-unread" title="Green halo: finished threads with unread output">
+          <span class="rail-item-left">
+            <span class="kpi-swatch swatch-done-unread"></span>
+            <span class="kpi-name">Done · Unread</span>
+          </span>
+          <span class="kpi-count" id="kpi-done-unread">0</span>
+        </button>
+        <button type="button" class="rail-item kpi-done-read" data-kpi="done-read" title="Low-key slate-gray: finished threads you already read">
+          <span class="rail-item-left">
+            <span class="kpi-swatch swatch-done-read"></span>
+            <span class="kpi-name">Done · Read</span>
+          </span>
+          <span class="kpi-count" id="kpi-done-read">0</span>
+        </button>
+        <button type="button" class="rail-item kpi-settled" data-kpi="settled" title="Muted glass: settled or snoozed threads">
+          <span class="rail-item-left">
+            <span class="kpi-swatch swatch-settled"></span>
+            <span class="kpi-name">Settled</span>
+          </span>
+          <span class="kpi-count" id="kpi-settled">0</span>
+        </button>
+        <button type="button" class="rail-item kpi-scheduled" id="btn-scheduled" title="View scheduled background tasks">
+          <span class="rail-item-left">
+            <span class="rail-emoji">🕒</span>
+            <span class="kpi-name">Scheduled</span>
+          </span>
+          <span class="kpi-count" id="kpi-scheduled">0</span>
+        </button>
+      </nav>
+
+      <div class="rail-section rail-projects">
+        <div class="rail-heading">Projects</div>
+        <div id="project-pills" class="project-list" role="group" aria-label="Filter by project"></div>
+      </div>
+
+      <div class="rail-footer">
+        <div class="rail-heading">Options</div>
+        <button type="button" class="rail-toggle" id="toggle-compact" aria-pressed="false" title="Toggle compact sticky note density">
+          <span>Compact notes</span>
+          <span class="switch-dot" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="rail-toggle active" id="toggle-settled" aria-pressed="true" title="Show collapsible settled tray under active notes">
+          <span>Settled tray</span>
+          <span class="switch-dot" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="rail-toggle" id="toggle-subagents" aria-pressed="false">
+          <span>Subagents</span>
+          <span class="switch-dot" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="rail-toggle" id="toggle-archived" aria-pressed="false">
+          <span>Archived</span>
+          <span class="switch-dot" aria-hidden="true"></span>
+        </button>
+
+        <label class="rail-select" title="Where clicking a note opens it">
+          <span>Open in</span>
+          <select id="open-target-select" aria-label="Open thread target">
+            <option value="desktop">Desktop App</option>
+            <option value="web">T3 Web</option>
+            <option value="local">Local Web</option>
+          </select>
+        </label>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="workspace-main">
+      <!-- Minimal Single-Row Glass Header -->
+      <header class="topbar" role="banner">
+        <div class="topbar-left">
+          <button type="button" id="btn-toggle-rail" class="icon-btn rail-btn" title="Toggle sidebar ([)" aria-label="Toggle sidebar">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.35"/>
+              <path d="M6 2.5V13.5" stroke="currentColor" stroke-width="1.35"/>
+            </svg>
+          </button>
+          <div class="canvas-heading">
+            <h2 id="canvas-title">Active Notes</h2>
+            <span id="canvas-subtitle" class="canvas-subtitle">Loading…</span>
+          </div>
+          <button type="button" class="reset-pill hidden" id="btn-reset-filters">↺ Reset</button>
+        </div>
+
+        <div class="topbar-right">
+          <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Search notes, PRs, issues… (/)"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Search sticky notes"
+            />
+            <button type="button" id="search-clear" class="search-clear hidden" title="Clear search (Esc)" aria-label="Clear search">✕</button>
+          </div>
+
+          <div class="segmented" role="group" aria-label="Sticky wall grouping">
+            <span class="seg-indicator" id="seg-indicator" aria-hidden="true"></span>
+            <button type="button" class="seg-btn active" data-layout="wall" title="Unified sticky-note wall sorted by priority (1)">All Notes</button>
+            <button type="button" class="seg-btn" data-layout="status" title="Horizontal shelves grouped by status color (2)">By Status</button>
+            <button type="button" class="seg-btn" data-layout="project" title="Horizontal shelves grouped by project (3)">By Project</button>
+          </div>
+
+          <button type="button" id="btn-alerts" class="icon-btn" title="Toggle sound & desktop notifications on status changes" aria-pressed="false">
+            <span id="alerts-icon">🔕</span>
+          </button>
+
+          <button type="button" id="btn-theme" class="icon-btn" title="Toggle Dark / Light theme">
+            <span id="theme-icon">☀️</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Full-Bleed Obsidian Aurora Canvas -->
+      <main class="main-content" id="main-content">
+        <section id="view-container" class="view-container" aria-label="T3 Deck Notes"></section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Slide-over Thread Inspector Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+  <aside id="inspector-drawer" class="drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="drawer-title">
+    <div id="drawer-content" class="drawer-inner"></div>
+  </aside>
+
+  <!-- Scheduled Tasks Drawer -->
+  <aside id="scheduled-drawer" class="drawer drawer-narrow" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="scheduled-drawer-title">
+    <div id="scheduled-drawer-content" class="drawer-inner"></div>
+  </aside>
+
+  <!-- Live Transition Toasts -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./demo-mock.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
