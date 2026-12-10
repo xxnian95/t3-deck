@@ -950,6 +950,7 @@ test('synthetic SQLite fixture works end-to-end across store, HTTP/SSE server, c
 
     const indexHtml = await (await fetch(`${baseUrl}/`)).text();
     assert.ok(indexHtml.includes('Search notes, PRs, issues'));
+    assert.equal(indexHtml.includes('btn-new-thread'), false);
 
     const sseFrame = await new Promise((resolve, reject) => {
       const req = http.get(`${baseUrl}/api/stream`, (res) => {

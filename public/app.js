@@ -350,33 +350,6 @@ async function openThread(threadId, overrideTarget = null) {
   }
 }
 
-async function openNewThread() {
-  if (state.openTarget === 'web') {
-    window.open('https://app.t3.codes/new', '_blank', 'noopener,noreferrer');
-    return;
-  }
-  if (state.openTarget === 'local' && state.snapshot?.localOrigin) {
-    window.open(`${state.snapshot.localOrigin}/new`, '_blank', 'noopener,noreferrer');
-    return;
-  }
-  try {
-    const res = await fetch('/api/open', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ target: 'new' }),
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const data = await res.json();
-    if (data?.mode === 'client' && data?.url) {
-      launchDesktopProtocol(data.url);
-    }
-  } catch {
-    window.open('https://app.t3.codes/new', '_blank', 'noopener,noreferrer');
-  }
-}
-
 function matchesSearch(thread, query) {
   if (!query) return true;
   const q = query.toLowerCase();
@@ -1768,7 +1741,6 @@ function bindEvents() {
   });
   document.getElementById('drawer-backdrop').addEventListener('click', closeDrawers);
   document.getElementById('btn-scheduled').addEventListener('click', openScheduledDrawer);
-  document.getElementById('btn-new-thread').addEventListener('click', openNewThread);
 
   const searchInput = document.getElementById('search-input');
   const searchClear = document.getElementById('search-clear');

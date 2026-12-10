@@ -781,7 +781,6 @@ a:hover {
 }
 
 .icon-btn,
-.primary-btn,
 .reset-pill {
   display: inline-flex;
   align-items: center;
@@ -807,17 +806,6 @@ a:hover {
   border-color: var(--amber-border);
   background: var(--amber-bg);
   color: var(--amber);
-}
-.primary-btn {
-  background: var(--cyan-bg);
-  border-color: var(--cyan-border);
-  color: var(--cyan-soft);
-}
-[data-theme="light"] .primary-btn {
-  color: var(--cyan);
-}
-.primary-btn:hover {
-  filter: brightness(1.1);
 }
 .reset-pill {
   padding: 3px 9px;
@@ -1411,7 +1399,6 @@ a:hover {
   background: var(--glass-btn-hover);
 }
 .btn-sm:active,
-.primary-btn:active,
 .icon-btn:active,
 .reset-pill:active,
 .settled-tray-toggle:active,
