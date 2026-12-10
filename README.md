@@ -41,9 +41,37 @@ t3-deck --open
 - Customize `PORT`, `HOST`, or `T3_HOME` for the service in `~/.homebrew/services/t3-deck.env`.
 - Upgrade to the latest release: `brew upgrade xxnian95/tap/t3-deck`
 
-### Option 2: Docker Compose (Auto-Bootstraps with Docker Desktop)
+### Option 2: npm / npx (macOS / Linux)
 
-Runs in a hardened Linux container on `http://127.0.0.1:3774` with `restart: unless-stopped`, so opening Docker Desktop automatically starts the dashboard:
+Requires **Node.js `>=22.5.0`** (for built-in `node:sqlite`):
+
+```bash
+# Run without global installation
+npx t3-deck --open
+
+# Or install globally
+npm install -g t3-deck
+t3-deck --open
+```
+
+### Option 3: Docker (GHCR Image or Docker Compose)
+
+Pull and run the pre-built multi-arch (`linux/amd64`, `linux/arm64`) hardened image from GitHub Container Registry:
+
+```bash
+docker run -d \
+  --name t3-deck \
+  --restart unless-stopped \
+  --read-only \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  --tmpfs /tmp:size=32m,noexec,nosuid \
+  -p 127.0.0.1:3774:3774 \
+  -v "${HOME}/.t3/userdata:/data/t3/userdata:ro" \
+  ghcr.io/xxnian95/t3-deck:latest
+```
+
+Or build and run locally via Docker Compose (`restart: unless-stopped`, auto-bootstraps with Docker Desktop):
 
 ```bash
 ./docker-deploy.sh
@@ -57,7 +85,7 @@ Useful Compose commands (from the repository root):
 
 > **How deep links work in Docker mode**: Because Linux containers cannot invoke your host OS desktop launcher directly, `POST /api/open` returns `{ ok: true, mode: "client", url: "t3code://..." }` and the browser triggers your host `t3code://` handler directly.
 
-### Option 3: Native Node.js (macOS / Linux, from source)
+### Option 4: Native Node.js (macOS / Linux, from source)
 
 Requires **Node.js `>=22.5.0`** (for built-in `node:sqlite`):
 
@@ -73,7 +101,7 @@ npm start
 - Stop background server: `./stop.sh`
 - Custom port: `PORT=3880 ./start.sh`
 
-### Option 4: macOS LaunchAgent (Native Auto-Start Without Docker, from source)
+### Option 5: macOS LaunchAgent (Native Auto-Start Without Docker, from source)
 
 ```bash
 ./install-launchagent.sh
@@ -123,6 +151,10 @@ npm run check
 # Run unit and synthetic SQLite + HTTP/SSE integration tests
 npm test
 ```
+
+#### Releasing
+
+Pushing a version tag matching `v*` (matching `package.json`'s `version`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to verify checks/tests, create a GitHub Release, publish multi-arch images to `ghcr.io/xxnian95/t3-deck`, publish `t3-deck` to npm with provenance, and bump `xxnian95/homebrew-tap`.
 
 ## Architecture
 
