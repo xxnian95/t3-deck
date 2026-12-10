@@ -5,6 +5,12 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createT3Store } from './lib/t3-store.mjs';
+import {
+  createRemoteHub,
+  loadRemoteConfigs,
+  parseRemoteSpecs,
+  verifyBearerToken,
+} from './lib/remote-hub.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -99,6 +105,18 @@ export function createBoardServer(options = {}) {
   const heartbeatMs = options.heartbeatMs ?? 20000;
   const publicDir = options.publicDir || DEFAULT_PUBLIC_DIR;
   const openUrl = options.openUrl || defaultOpenUrl;
+  const authToken = options.authToken !== undefined
+    ? String(options.authToken || '')
+    : String(process.env.T3_DECK_TOKEN || '');
+  const resolvedRemotes = options.remotes !== undefined && !options.mergeEnvRemotes
+    ? parseRemoteSpecs(options.remotes)
+    : loadRemoteConfigs({
+        remotes: options.remotes,
+        remotesEnv: process.env.T3_REMOTES,
+        remotesFile: options.remotesFile !== undefined ? options.remotesFile : process.env.T3_REMOTES_FILE,
+        loadDefaultRemotesFile: options.loadDefaultRemotesFile === true,
+      });
+
   const defaultCanHostOpen =
     process.env.T3_DOCKER !== '1' &&
     (process.platform === 'darwin' ||
@@ -108,8 +126,10 @@ export function createBoardServer(options = {}) {
   const sseClients = new Set();
   let pollTimer = null;
   let heartbeatTimer = null;
-  let lastFingerprint = null;
-  let lastPayloadJson = null;
+  let lastLocalFp = null;
+  let lastLocalPayloadJson = null;
+  let lastAggKey = null;
+  let lastAggPayloadJson = null;
 
   function stopStreamsWatchers() {
     if (pollTimer) {
@@ -122,11 +142,19 @@ export function createBoardServer(options = {}) {
     }
   }
 
-  function broadcastSseSnapshot(jsonPayload) {
-    const frame = `event: snapshot\ndata: ${jsonPayload}\n\n`;
+  function getSafeLocalFingerprint() {
+    try {
+      return { ok: true, fp: store.getFingerprint() };
+    } catch (err) {
+      return { ok: false, err };
+    }
+  }
+
+  function broadcastFrames(predicate, frame) {
     for (const client of sseClients) {
+      if (!predicate(client)) continue;
       try {
-        client.write(frame);
+        client.res.write(frame);
       } catch {
         sseClients.delete(client);
       }
@@ -136,31 +164,69 @@ export function createBoardServer(options = {}) {
     }
   }
 
+  function checkAndBroadcastStreams() {
+    if (sseClients.size === 0) {
+      stopStreamsWatchers();
+      return;
+    }
+
+    const hasLocalClients = Array.from(sseClients).some((c) => c.localOnly);
+    const hasAggClients = Array.from(sseClients).some((c) => !c.localOnly);
+    const fpResult = getSafeLocalFingerprint();
+
+    if (hasLocalClients) {
+      if (!fpResult.ok) {
+        const errFrame = `event: error\ndata: ${JSON.stringify({ message: String(fpResult.err?.message || fpResult.err) })}\n\n`;
+        broadcastFrames((c) => c.localOnly, errFrame);
+      } else if (fpResult.fp !== lastLocalFp || !lastLocalPayloadJson) {
+        try {
+          const snapshot = store.getBoardSnapshot();
+          lastLocalFp = fpResult.fp;
+          lastLocalPayloadJson = JSON.stringify(snapshot);
+          broadcastFrames((c) => c.localOnly, `event: snapshot\ndata: ${lastLocalPayloadJson}\n\n`);
+        } catch (err) {
+          const errFrame = `event: error\ndata: ${JSON.stringify({ message: String(err?.message || err) })}\n\n`;
+          broadcastFrames((c) => c.localOnly, errFrame);
+        }
+      }
+    }
+
+    if (hasAggClients) {
+      if (!fpResult.ok && !remoteHub.hasRemotes()) {
+        const errFrame = `event: error\ndata: ${JSON.stringify({ message: String(fpResult.err?.message || fpResult.err) })}\n\n`;
+        broadcastFrames((c) => !c.localOnly, errFrame);
+      } else {
+        const fpKey = fpResult.ok ? `ok:${fpResult.fp}` : `err:${String(fpResult.err?.message || fpResult.err)}`;
+        const aggKey = `${fpKey}|r:${remoteHub.getVersion()}`;
+        if (aggKey !== lastAggKey || !lastAggPayloadJson) {
+          try {
+            const snapshot = remoteHub.getAggregatedSnapshot();
+            lastAggKey = aggKey;
+            lastAggPayloadJson = JSON.stringify(snapshot);
+            broadcastFrames((c) => !c.localOnly, `event: snapshot\ndata: ${lastAggPayloadJson}\n\n`);
+          } catch (err) {
+            const errFrame = `event: error\ndata: ${JSON.stringify({ message: String(err?.message || err) })}\n\n`;
+            broadcastFrames((c) => !c.localOnly, errFrame);
+          }
+        }
+      }
+    }
+  }
+
+  const remoteHub = createRemoteHub({
+    localStore: store,
+    remotes: resolvedRemotes,
+    onChange: () => {
+      checkAndBroadcastStreams();
+    },
+    reconnectBaseMs: options.remoteReconnectMs,
+    requestTimeoutMs: options.remoteTimeoutMs,
+  });
+
   function ensureStreamWatchers() {
     if (!pollTimer) {
       pollTimer = setInterval(() => {
-        if (sseClients.size === 0) {
-          stopStreamsWatchers();
-          return;
-        }
-        try {
-          const fp = store.getFingerprint();
-          if (fp !== lastFingerprint || !lastPayloadJson) {
-            const snapshot = store.getBoardSnapshot();
-            lastFingerprint = fp;
-            lastPayloadJson = JSON.stringify(snapshot);
-            broadcastSseSnapshot(lastPayloadJson);
-          }
-        } catch (err) {
-          const errFrame = `event: error\ndata: ${JSON.stringify({ message: String(err?.message || err) })}\n\n`;
-          for (const client of sseClients) {
-            try {
-              client.write(errFrame);
-            } catch {
-              sseClients.delete(client);
-            }
-          }
-        }
+        checkAndBroadcastStreams();
       }, pollMs);
       pollTimer.unref?.();
     }
@@ -171,16 +237,23 @@ export function createBoardServer(options = {}) {
           stopStreamsWatchers();
           return;
         }
-        for (const client of sseClients) {
-          try {
-            client.write(': heartbeat\n\n');
-          } catch {
-            sseClients.delete(client);
-          }
-        }
+        broadcastFrames(() => true, ': heartbeat\n\n');
       }, heartbeatMs);
       heartbeatTimer.unref?.();
     }
+  }
+
+  function requireApiAuth(req, res) {
+    if (!authToken || verifyBearerToken(req, authToken)) {
+      return true;
+    }
+    res.writeHead(401, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'WWW-Authenticate': 'Bearer',
+    });
+    res.end(JSON.stringify({ error: 'Unauthorized' }));
+    return false;
   }
 
   const server = http.createServer(async (req, res) => {
@@ -188,10 +261,17 @@ export function createBoardServer(options = {}) {
       const method = req.method || 'GET';
       const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
       const pathname = parsedUrl.pathname;
+      const localOnly =
+        parsedUrl.searchParams.get('localOnly') === '1' ||
+        req.headers['x-t3-deck-local-only'] === '1';
 
       // Health check
       if (method === 'GET' && pathname === '/api/health') {
-        const { environmentId } = store.readRuntimeConfig();
+        if (authToken && !verifyBearerToken(req, authToken)) {
+          sendJson(res, 200, { ok: true, authRequired: true });
+          return;
+        }
+        const { environmentId, environmentName } = store.readRuntimeConfig();
         const addr = server.address();
         const actualPort = typeof addr === 'object' && addr ? addr.port : port;
         sendJson(res, 200, {
@@ -203,25 +283,44 @@ export function createBoardServer(options = {}) {
           dbPath: store.dbPath,
           dbExists: fsSync.existsSync(store.dbPath),
           environmentId,
+          environmentName,
+          authRequired: Boolean(authToken),
+          remotes: remoteHub.getHealthSummary(),
         });
         return;
       }
 
       // Full board snapshot
       if (method === 'GET' && pathname === '/api/board') {
-        const snapshot = store.getBoardSnapshot();
-        lastFingerprint = store.getFingerprint();
-        lastPayloadJson = JSON.stringify(snapshot);
+        if (!requireApiAuth(req, res)) return;
+        let payloadJson;
+        if (localOnly) {
+          const snapshot = store.getBoardSnapshot();
+          lastLocalFp = store.getFingerprint();
+          payloadJson = JSON.stringify(snapshot);
+          lastLocalPayloadJson = payloadJson;
+        } else {
+          if (remoteHub.hasRemotes()) {
+            await remoteHub.syncInitial();
+          }
+          const snapshot = remoteHub.getAggregatedSnapshot();
+          const fpResult = getSafeLocalFingerprint();
+          const fpKey = fpResult.ok ? `ok:${fpResult.fp}` : `err:${String(fpResult.err?.message || fpResult.err)}`;
+          lastAggKey = `${fpKey}|r:${remoteHub.getVersion()}`;
+          payloadJson = JSON.stringify(snapshot);
+          lastAggPayloadJson = payloadJson;
+        }
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
         });
-        res.end(lastPayloadJson);
+        res.end(payloadJson);
         return;
       }
 
       // Thread detail inspector
       if (method === 'GET' && pathname.startsWith('/api/thread/')) {
+        if (!requireApiAuth(req, res)) return;
         const rawId = pathname.slice('/api/thread/'.length);
         let threadId;
         try {
@@ -234,6 +333,54 @@ export function createBoardServer(options = {}) {
           sendJson(res, 400, { error: 'Thread id is required' });
           return;
         }
+
+        const envQuery = parsedUrl.searchParams.get('env') || null;
+        if (!localOnly && remoteHub.hasRemotes()) {
+          await remoteHub.syncInitial();
+          const { environmentId: localEnvId, localOrigin: hubLocalOrigin } = store.readRuntimeConfig();
+          if (envQuery && envQuery !== localEnvId) {
+            const remote = remoteHub.findRemoteForThread(threadId, envQuery);
+            if (!remote) {
+              sendJson(res, 404, { error: 'Thread not found' });
+              return;
+            }
+            const detail = await remoteHub.fetchRemoteThreadDetail(remote, threadId, hubLocalOrigin);
+            if (!detail) {
+              sendJson(res, 404, { error: 'Thread not found' });
+              return;
+            }
+            sendJson(res, 200, detail);
+            return;
+          }
+
+          let localDetail = null;
+          let localErr = null;
+          try {
+            localDetail = store.getThreadDetail(threadId);
+          } catch (err) {
+            localErr = err;
+          }
+          if (localDetail) {
+            sendJson(res, 200, localDetail);
+            return;
+          }
+          if (!envQuery) {
+            const remote = remoteHub.findRemoteForThread(threadId, null);
+            if (remote) {
+              const detail = await remoteHub.fetchRemoteThreadDetail(remote, threadId, hubLocalOrigin);
+              if (detail) {
+                sendJson(res, 200, detail);
+                return;
+              }
+            }
+          }
+          if (localErr && envQuery === localEnvId) {
+            throw localErr;
+          }
+          sendJson(res, 404, { error: 'Thread not found' });
+          return;
+        }
+
         const detail = store.getThreadDetail(threadId);
         if (!detail) {
           sendJson(res, 404, { error: 'Thread not found' });
@@ -245,6 +392,7 @@ export function createBoardServer(options = {}) {
 
       // Server-Sent Events live stream
       if (method === 'GET' && pathname === '/api/stream') {
+        if (!requireApiAuth(req, res)) return;
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
@@ -252,19 +400,37 @@ export function createBoardServer(options = {}) {
           'X-Accel-Buffering': 'no',
         });
 
-        const fp = store.getFingerprint();
-        if (fp !== lastFingerprint || !lastPayloadJson) {
-          const snapshot = store.getBoardSnapshot();
-          lastFingerprint = fp;
-          lastPayloadJson = JSON.stringify(snapshot);
+        let initialJson;
+        if (localOnly) {
+          const fp = store.getFingerprint();
+          if (fp !== lastLocalFp || !lastLocalPayloadJson) {
+            const snapshot = store.getBoardSnapshot();
+            lastLocalFp = fp;
+            lastLocalPayloadJson = JSON.stringify(snapshot);
+          }
+          initialJson = lastLocalPayloadJson;
+        } else {
+          if (remoteHub.hasRemotes()) {
+            await remoteHub.syncInitial();
+          }
+          const fpResult = getSafeLocalFingerprint();
+          const fpKey = fpResult.ok ? `ok:${fpResult.fp}` : `err:${String(fpResult.err?.message || fpResult.err)}`;
+          const aggKey = `${fpKey}|r:${remoteHub.getVersion()}`;
+          if (aggKey !== lastAggKey || !lastAggPayloadJson) {
+            const snapshot = remoteHub.getAggregatedSnapshot();
+            lastAggKey = aggKey;
+            lastAggPayloadJson = JSON.stringify(snapshot);
+          }
+          initialJson = lastAggPayloadJson;
         }
 
-        res.write(`event: snapshot\ndata: ${lastPayloadJson}\n\n`);
-        sseClients.add(res);
+        res.write(`event: snapshot\ndata: ${initialJson}\n\n`);
+        const clientEntry = { res, localOnly };
+        sseClients.add(clientEntry);
         ensureStreamWatchers();
 
         req.on('close', () => {
-          sseClients.delete(res);
+          sseClients.delete(clientEntry);
           if (sseClients.size === 0) {
             stopStreamsWatchers();
           }
@@ -274,6 +440,7 @@ export function createBoardServer(options = {}) {
 
       // Safe deep-link opener for T3 Desktop
       if (method === 'POST' && pathname === '/api/open') {
+        if (!requireApiAuth(req, res)) return;
         const body = await readJsonBody(req);
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
           sendJson(res, 400, { error: 'Expected JSON object' });
@@ -284,12 +451,53 @@ export function createBoardServer(options = {}) {
         if (body.target === 'new') {
           targetUrl = 't3code://new';
         } else if (typeof body.threadId === 'string' && body.threadId.length > 0 && body.threadId.length <= 256) {
-          if (!store.hasThread(body.threadId)) {
-            sendJson(res, 404, { error: 'Unknown threadId' });
-            return;
+          const reqEnvId = typeof body.environmentId === 'string' && body.environmentId.length > 0 && body.environmentId.length <= 256
+            ? body.environmentId
+            : null;
+          const { environmentId: localEnvId } = store.readRuntimeConfig();
+          let targetEnvId = null;
+
+          if (reqEnvId && reqEnvId !== localEnvId) {
+            if (!remoteHub.hasRemotes()) {
+              sendJson(res, 404, { error: 'Unknown threadId' });
+              return;
+            }
+            await remoteHub.syncInitial();
+            const remote = remoteHub.findRemoteForThread(body.threadId, reqEnvId);
+            if (!remote) {
+              sendJson(res, 404, { error: 'Unknown threadId' });
+              return;
+            }
+            targetEnvId = remote.snapshot?.environmentId || remote.environmentId || reqEnvId;
+          } else {
+            let hasLocal = false;
+            let localErr = null;
+            try {
+              hasLocal = store.hasThread(body.threadId);
+            } catch (err) {
+              localErr = err;
+            }
+
+            if (hasLocal) {
+              targetEnvId = localEnvId;
+            } else if (!reqEnvId && remoteHub.hasRemotes()) {
+              await remoteHub.syncInitial();
+              const remote = remoteHub.findRemoteForThread(body.threadId, null);
+              if (!remote) {
+                sendJson(res, 404, { error: 'Unknown threadId' });
+                return;
+              }
+              targetEnvId = remote.snapshot?.environmentId || remote.environmentId;
+            } else {
+              if (localErr && reqEnvId === localEnvId) {
+                throw localErr;
+              }
+              sendJson(res, 404, { error: 'Unknown threadId' });
+              return;
+            }
           }
-          const { environmentId } = store.readRuntimeConfig();
-          targetUrl = `t3code://threads/${encodeURIComponent(environmentId)}/${encodeURIComponent(body.threadId)}`;
+
+          targetUrl = `t3code://threads/${encodeURIComponent(targetEnvId)}/${encodeURIComponent(body.threadId)}`;
         } else {
           sendJson(res, 400, { error: 'Provide either { target: "new" } or a valid { threadId }' });
           return;
@@ -333,16 +541,18 @@ export function createBoardServer(options = {}) {
       server.once('error', reject);
       server.listen(port, host, () => {
         server.removeListener('error', reject);
+        remoteHub.start();
         resolve(server.address());
       });
     });
   }
 
   function shutdown() {
+    remoteHub.close();
     stopStreamsWatchers();
     for (const client of sseClients) {
       try {
-        client.end();
+        client.res.end();
       } catch {
         // ignore
       }
@@ -359,6 +569,7 @@ export function createBoardServer(options = {}) {
   return {
     server,
     store,
+    remoteHub,
     start,
     shutdown,
   };
@@ -366,7 +577,7 @@ export function createBoardServer(options = {}) {
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {
-  const boardServer = createBoardServer();
+  const boardServer = createBoardServer({ loadDefaultRemotesFile: true });
   boardServer
     .start()
     .then((addr) => {

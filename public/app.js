@@ -66,6 +66,7 @@ const state = {
   theme: 'dark',
   alertsEnabled: false,
   search: '',
+  environmentId: 'all',
   projectId: 'all',
   kpiFilter: 'active', // 'active' | 'attention' | 'working' | 'done-unread' | 'done-read' | 'settled'
   showSubagents: false,
@@ -75,6 +76,7 @@ const state = {
   railCollapsed: false,
   mobileRailOpen: false,
   inspectedThreadId: null,
+  inspectedEnvId: null,
   scheduledDrawerOpen: false,
 };
 
@@ -245,7 +247,25 @@ function dismissToast(el) {
   }, 220);
 }
 
-function showToast({ kind, title, subtitle, threadId }) {
+export function getNoteKey(thread) {
+  if (!thread) return '';
+  return thread.environmentId ? `${thread.environmentId}:${thread.threadId}` : String(thread.threadId || '');
+}
+
+function hasMultipleEnvironments() {
+  return (state.snapshot?.environments?.length || 0) > 1;
+}
+
+function findThreadInSnapshot(threadId, envId = null) {
+  const list = state.snapshot?.threads || [];
+  if (envId) {
+    const exact = list.find((t) => t.threadId === threadId && t.environmentId === envId);
+    if (exact) return exact;
+  }
+  return list.find((t) => t.threadId === threadId) || null;
+}
+
+function showToast({ kind, title, subtitle, threadId, environmentId = null }) {
   const container = document.getElementById('toast-container');
   const el = document.createElement('div');
   el.className = `toast ${kind === 'attention' ? 'toast-attention' : ''}`;
@@ -255,7 +275,7 @@ function showToast({ kind, title, subtitle, threadId }) {
       <div class="toast-sub">${escapeHtml(subtitle)}</div>
     </div>
     <div class="note-actions">
-      ${threadId ? `<button type="button" class="btn-sm btn-open" data-action="open" data-thread-id="${escapeHtml(threadId)}">Open</button>` : ''}
+      ${threadId ? `<button type="button" class="btn-sm btn-open" data-action="open" data-thread-id="${escapeHtml(threadId)}" data-env-id="${escapeHtml(environmentId || '')}">Open</button>` : ''}
       <button type="button" class="btn-sm" data-action="dismiss-toast">✕</button>
     </div>
     <span class="toast-progress" aria-hidden="true"></span>
@@ -288,14 +308,14 @@ function showToast({ kind, title, subtitle, threadId }) {
   arm(TOTAL_MS);
 }
 
-function notifyBrowser(title, body, threadId) {
+function notifyBrowser(title, body, threadId, environmentId = null) {
   if (!state.alertsEnabled || typeof Notification === 'undefined') return;
   if (Notification.permission === 'granted') {
     const n = new Notification(title, { body });
     if (threadId) {
       n.onclick = () => {
         window.focus();
-        openThread(threadId);
+        openThread(threadId, null, environmentId);
       };
     }
   }
@@ -312,8 +332,9 @@ function launchDesktopProtocol(url) {
   anchor.remove();
 }
 
-async function openThread(threadId, overrideTarget = null) {
-  const thread = state.snapshot?.threads?.find((t) => t.threadId === threadId);
+async function openThread(threadId, overrideTarget = null, envId = null) {
+  const thread = findThreadInSnapshot(threadId, envId);
+  const resolvedEnvId = envId || thread?.environmentId || null;
   const target = overrideTarget || state.openTarget;
 
   if (target === 'web' && thread?.webUrl) {
@@ -329,7 +350,10 @@ async function openThread(threadId, overrideTarget = null) {
     const res = await fetch('/api/open', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ threadId }),
+      body: JSON.stringify({
+        threadId,
+        ...(resolvedEnvId ? { environmentId: resolvedEnvId } : {}),
+      }),
     });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
@@ -356,6 +380,7 @@ function matchesSearch(thread, query) {
   const haystacks = [
     thread.title,
     thread.projectTitle,
+    thread.environmentName,
     thread.statusLabel,
     thread.model,
     thread.modelShort,
@@ -375,6 +400,7 @@ function getBaseFilteredThreads() {
     const vs = getVisualStatus(t);
     if (!state.showSubagents && t.isSubagent) return false;
     if (!state.showArchived && vs === 'archived') return false;
+    if (state.environmentId !== 'all' && t.environmentId !== state.environmentId) return false;
     if (state.projectId !== 'all' && t.projectId !== state.projectId) return false;
     if (!matchesSearch(t, state.search)) return false;
     return true;
@@ -427,24 +453,25 @@ export function createStatusOrderTracker() {
       const liveIds = new Set();
       for (const t of threads || []) {
         if (!t?.threadId) continue;
-        liveIds.add(t.threadId);
+        const key = getNoteKey(t);
+        liveIds.add(key);
         const vs = getVisualStatus(t);
         const baseMs = getThreadStatusOrderMs(t);
-        const prev = entries.get(t.threadId);
+        const prev = entries.get(key);
 
         if (!prev) {
           if (!initialized) {
             if (baseMs > lastTransitionMs) lastTransitionMs = baseMs;
-            entries.set(t.threadId, { visualStatus: vs, orderMs: baseMs });
+            entries.set(key, { visualStatus: vs, orderMs: baseMs });
           } else {
             const orderMs = Math.max(baseMs, nowMs, lastTransitionMs + 1);
             lastTransitionMs = orderMs;
-            entries.set(t.threadId, { visualStatus: vs, orderMs });
+            entries.set(key, { visualStatus: vs, orderMs });
           }
         } else if (prev.visualStatus !== vs) {
           const orderMs = Math.max(baseMs, nowMs, lastTransitionMs + 1);
           lastTransitionMs = orderMs;
-          entries.set(t.threadId, { visualStatus: vs, orderMs });
+          entries.set(key, { visualStatus: vs, orderMs });
         }
       }
 
@@ -458,7 +485,7 @@ export function createStatusOrderTracker() {
 
     getOrderMs(thread) {
       if (!thread) return 0;
-      const entry = entries.get(thread.threadId);
+      const entry = entries.get(getNoteKey(thread));
       return entry ? entry.orderMs : getThreadStatusOrderMs(thread);
     },
 
@@ -563,10 +590,15 @@ function buildStickyNoteInnerHtml(thread) {
     ? (thread.latestUserPreview || thread.latestAssistantPreview)
     : (thread.latestAssistantPreview || thread.latestUserPreview);
 
+  const showEnv = hasMultipleEnvironments() && Boolean(thread.environmentName);
+  const envBadgeHtml = showEnv
+    ? `<span class="env-badge ${thread.isRemote ? 'is-remote' : 'is-local'}" title="${escapeHtml(thread.isRemote ? `Remote environment: ${thread.environmentName}` : `Local environment: ${thread.environmentName}`)}">${escapeHtml(thread.environmentName)}</span>`
+    : '';
   const eyebrowParts = [escapeHtml(thread.projectTitle)];
   if (thread.isPinned) eyebrowParts.push('📌');
   if (thread.isScheduled) eyebrowParts.push('🕒');
   if (thread.isSubagent) eyebrowParts.push('subagent');
+  const envAttr = `data-env-id="${escapeHtml(thread.environmentId || '')}"`;
 
   const metaBits = [];
   if (thread.modelShort) metaBits.push(`<span title="${escapeHtml(thread.model || '')}">${escapeHtml(thread.modelShort)}</span>`);
@@ -586,14 +618,14 @@ function buildStickyNoteInnerHtml(thread) {
           : `<span class="time-tag" data-rel-time="${escapeHtml(thread.updatedAt)}">${escapeHtml(formatRelativeTime(thread.updatedAt))}</span>`}
       </div>
 
-      <div class="note-eyebrow" title="${escapeHtml(thread.projectTitle)}">${eyebrowParts.join(' · ')}</div>
+      <div class="note-eyebrow" title="${escapeHtml(showEnv ? `${thread.environmentName} · ${thread.projectTitle}` : thread.projectTitle)}">${envBadgeHtml}<span>${eyebrowParts.join(' · ')}</span></div>
 
-      <h3 class="note-title" data-action="open" data-thread-id="${escapeHtml(thread.threadId)}" title="Click to open in T3">${escapeHtml(thread.title)}</h3>
+      <h3 class="note-title" data-action="open" data-thread-id="${escapeHtml(thread.threadId)}" ${envAttr} title="Click to open in T3">${escapeHtml(thread.title)}</h3>
 
       ${isAttention && thread.lastError ? `<div class="error-line" title="${escapeHtml(thread.lastError)}">⚠ ${escapeHtml(thread.lastError)}</div>` : ''}
       ${isAttention && thread.pendingRequests?.[0]?.title ? `<div class="error-line">${escapeHtml(thread.pendingRequests[0].title)}</div>` : ''}
 
-      ${previewText ? `<p class="note-preview" data-action="inspect" data-thread-id="${escapeHtml(thread.threadId)}" title="Click to inspect full thread">${escapeHtml(previewText)}</p>` : ''}
+      ${previewText ? `<p class="note-preview" data-action="inspect" data-thread-id="${escapeHtml(thread.threadId)}" ${envAttr} title="Click to inspect full thread">${escapeHtml(previewText)}</p>` : ''}
     </div>
 
     <div class="note-bottom-section">
@@ -604,8 +636,8 @@ function buildStickyNoteInnerHtml(thread) {
           ${metaBits.join('<span>·</span>')}
         </div>
         <div class="note-actions">
-          <button type="button" class="btn-sm" data-action="inspect" data-thread-id="${escapeHtml(thread.threadId)}">Inspect</button>
-          <button type="button" class="btn-sm btn-open" data-action="open" data-thread-id="${escapeHtml(thread.threadId)}">Open ↗</button>
+          <button type="button" class="btn-sm" data-action="inspect" data-thread-id="${escapeHtml(thread.threadId)}" ${envAttr}>Inspect</button>
+          <button type="button" class="btn-sm btn-open" data-action="open" data-thread-id="${escapeHtml(thread.threadId)}" ${envAttr}>Open ↗</button>
         </div>
       </div>
     </div>
@@ -619,6 +651,10 @@ function computeCardSignature(thread) {
     thread.statusLabel,
     thread.title,
     thread.projectTitle,
+    hasMultipleEnvironments(),
+    thread.environmentId || null,
+    thread.environmentName || null,
+    Boolean(thread.isRemote),
     thread.isPinned,
     thread.isScheduled,
     thread.isSubagent,
@@ -648,9 +684,10 @@ const ALL_NOTE_STATUS_CLASSES = [
 function getOrUpdateNoteElement(thread) {
   const vs = getVisualStatus(thread);
   const contentSig = computeCardSignature(thread);
-  const prev = prevCardMeta.get(thread.threadId);
+  const noteKey = getNoteKey(thread);
+  const prev = prevCardMeta.get(noteKey);
 
-  let el = cardNodePool.get(thread.threadId);
+  let el = cardNodePool.get(noteKey);
   let statusChanged = false;
   let contentUpdated = false;
 
@@ -658,8 +695,10 @@ function getOrUpdateNoteElement(thread) {
     el = document.createElement('article');
     el.className = `sticky-note note-${vs}`;
     el.dataset.threadId = thread.threadId;
+    el.dataset.noteKey = noteKey;
+    el.dataset.envId = thread.environmentId || '';
     el.innerHTML = buildStickyNoteInnerHtml(thread);
-    cardNodePool.set(thread.threadId, el);
+    cardNodePool.set(noteKey, el);
   } else {
     statusChanged = Boolean(prev && prev.visualStatus !== vs);
     contentUpdated = Boolean(prev && prev.contentSig !== contentSig);
@@ -680,12 +719,12 @@ function getOrUpdateNoteElement(thread) {
     }
   }
 
-  prevCardMeta.set(thread.threadId, { visualStatus: vs, contentSig });
-  return { el, threadId: thread.threadId, statusChanged, contentUpdated };
+  prevCardMeta.set(noteKey, { visualStatus: vs, contentSig });
+  return { el, noteKey, threadId: thread.threadId, statusChanged, contentUpdated };
 }
 
 function pruneStaleCards(threads) {
-  const liveIds = new Set((threads || []).map((t) => t.threadId));
+  const liveIds = new Set((threads || []).map((t) => getNoteKey(t)));
   for (const id of cardNodePool.keys()) {
     if (!liveIds.has(id)) {
       const el = cardNodePool.get(id);
@@ -765,15 +804,22 @@ function buildByProjectNodes(threads, renderedEntries) {
   if (sorted.length === 0) return [];
 
   const groups = new Map();
+  const titleCounts = new Map();
   for (const t of sorted) {
-    const list = groups.get(t.projectTitle) || [];
-    list.push(t);
-    groups.set(t.projectTitle, list);
+    const groupKey = hasMultipleEnvironments() && t.projectId ? t.projectId : t.projectTitle;
+    if (!groups.has(groupKey)) {
+      groups.set(groupKey, []);
+      titleCounts.set(t.projectTitle, (titleCounts.get(t.projectTitle) || 0) + 1);
+    }
+    groups.get(groupKey).push(t);
   }
 
-  const ordered = Array.from(groups.entries()).sort((a, b) => compareStickyNotes(a[1][0], b[1][0]));
+  const ordered = Array.from(groups.values()).sort((a, b) => compareStickyNotes(a[0], b[0]));
 
-  return ordered.map(([projTitle, items]) => {
+  return ordered.map((items) => {
+    const first = items[0];
+    const projTitle = first.projectTitle;
+    const showEnvSuffix = hasMultipleEnvironments() && (titleCounts.get(projTitle) || 0) > 1 && first.environmentName;
     const workCnt = items.filter((i) => getVisualStatus(i) === 'working' || getVisualStatus(i) === 'attention').length;
     const unreadCnt = items.filter((i) => getVisualStatus(i) === 'done-unread').length;
     const hints = [];
@@ -784,7 +830,7 @@ function buildByProjectNodes(threads, renderedEntries) {
     shelf.className = 'note-shelf';
     shelf.appendChild(
       makeShelfHeaderNode({
-        title: `📁 ${escapeHtml(projTitle)}`,
+        title: `📁 ${escapeHtml(projTitle)}${showEnvSuffix ? ` <span class="env-badge ${first.isRemote ? 'is-remote' : 'is-local'}">${escapeHtml(first.environmentName)}</span>` : ''}`,
         count: items.length,
         hint: hints.join(' · ') || 'All caught up',
       })
@@ -919,22 +965,28 @@ function renderHeaderStatsAndRail() {
   }
 
   // Dynamic Canvas Heading
+  const envs = snap.environments || [];
+  const multiEnv = envs.length > 1;
+  const selectedEnv = state.environmentId === 'all' ? null : envs.find((e) => e.id === state.environmentId) || null;
   const selectedProj = state.projectId === 'all'
     ? null
     : snap.projects.find((p) => p.id === state.projectId);
-  const headingTitle = selectedProj
+  const baseTitle = selectedProj
     ? (state.kpiFilter === 'active' ? selectedProj.title : `${selectedProj.title} · ${KPI_TITLES[state.kpiFilter] || ''}`)
     : (KPI_TITLES[state.kpiFilter] || 'Active Notes');
+  const headingTitle = selectedEnv && !selectedProj
+    ? `${selectedEnv.name} · ${baseTitle}`
+    : baseTitle;
   const titleEl = document.getElementById('canvas-title');
   const subtitleEl = document.getElementById('canvas-subtitle');
   titleEl.textContent = headingTitle;
 
-  const countsSource = selectedProj ? selectedProj.counts : s;
+  const countsSource = selectedProj ? selectedProj.counts : (selectedEnv ? selectedEnv.counts : s);
   const subParts = [];
   if (countsSource.attention > 0) subParts.push(`${countsSource.attention} attention`);
   if (countsSource.working > 0) subParts.push(`${countsSource.working} working`);
-  const srcUnread = selectedProj ? (countsSource.doneUnread || 0) : doneUnread;
-  const srcRead = selectedProj ? (countsSource.doneRead || 0) : doneRead;
+  const srcUnread = (selectedProj || selectedEnv) ? (countsSource.doneUnread || 0) : doneUnread;
+  const srcRead = (selectedProj || selectedEnv) ? (countsSource.doneRead || 0) : doneRead;
   if (srcUnread > 0) subParts.push(`${srcUnread} unread`);
   subParts.push(`${srcRead} read`);
   if (countsSource.settled > 0) subParts.push(`${countsSource.settled} settled`);
@@ -969,24 +1021,74 @@ function renderHeaderStatsAndRail() {
     minute: '2-digit',
   });
 
+  // Left Rail Environments list (shown when multiple machines are configured)
+  const envSectionEl = document.getElementById('rail-environments');
+  const envPillsEl = document.getElementById('env-pills');
+  if (envSectionEl && envPillsEl) {
+    envSectionEl.classList.toggle('hidden', !multiEnv);
+    if (multiEnv) {
+      const allEnvBtn = `
+        <button type="button" class="project-pill ${state.environmentId === 'all' ? 'active' : ''}" data-env-filter="all">
+          <span class="project-name">All Machines</span>
+          <span class="proj-badges">
+            <span class="proj-badge proj-badge-done">${s.totalTopLevel}</span>
+          </span>
+        </button>
+      `;
+      const envBtns = envs
+        .map((env) => {
+          const workCount = (env.counts?.working || 0) + (env.counts?.attention || 0);
+          const unreadCount = env.counts?.doneUnread || 0;
+          const statusTitle = env.error
+            ? `${env.name}: ${env.error}`
+            : `${env.name} (${env.status || 'online'})`;
+          return `
+            <button type="button" class="project-pill ${state.environmentId === env.id ? 'active' : ''}" data-env-filter="${escapeHtml(env.id)}" title="${escapeHtml(statusTitle)}">
+              <span class="rail-item-left">
+                <span class="env-dot ${escapeHtml(env.status || 'online')}"></span>
+                <span class="project-name">${escapeHtml(env.name)}</span>
+              </span>
+              <span class="proj-badges">
+                ${workCount > 0 ? `<span class="proj-badge proj-badge-work">${workCount}⚡</span>` : ''}
+                ${unreadCount > 0 ? `<span class="proj-badge proj-badge-unread">${unreadCount}✨</span>` : ''}
+                <span class="proj-badge proj-badge-done">${env.counts?.total ?? 0}</span>
+              </span>
+            </button>
+          `;
+        })
+        .join('');
+      envPillsEl.innerHTML = allEnvBtn + envBtns;
+    }
+  }
+
   // Left Rail Project list
   const pillsEl = document.getElementById('project-pills');
+  const visibleProjects = snap.projects.filter(
+    (p) => (p.counts.total > 0 || p.id === state.projectId) &&
+      (state.environmentId === 'all' || p.environmentId === state.environmentId)
+  );
+  const projTitleCounts = new Map();
+  for (const p of visibleProjects) {
+    projTitleCounts.set(p.title, (projTitleCounts.get(p.title) || 0) + 1);
+  }
+  const allProjectsCount = selectedEnv ? (selectedEnv.counts?.total ?? 0) : s.totalTopLevel;
   const allBtn = `
     <button type="button" class="project-pill ${state.projectId === 'all' ? 'active' : ''}" data-project-id="all">
       <span class="project-name">All Projects</span>
       <span class="proj-badges">
-        <span class="proj-badge proj-badge-done">${s.totalTopLevel}</span>
+        <span class="proj-badge proj-badge-done">${allProjectsCount}</span>
       </span>
     </button>
   `;
-  const projBtns = snap.projects
-    .filter((p) => p.counts.total > 0 || p.id === state.projectId)
+  const projBtns = visibleProjects
     .map((p) => {
       const workCount = p.counts.working + p.counts.attention;
       const unreadCount = p.counts.doneUnread || 0;
+      const dupTitle = multiEnv && (projTitleCounts.get(p.title) || 0) > 1 && p.environmentName;
+      const labelTitle = dupTitle ? `${p.title} (${p.environmentName})` : p.title;
       return `
-        <button type="button" class="project-pill ${state.projectId === p.id ? 'active' : ''}" data-project-id="${escapeHtml(p.id)}" title="${escapeHtml(p.title)}">
-          <span class="project-name">${escapeHtml(p.title)}</span>
+        <button type="button" class="project-pill ${state.projectId === p.id ? 'active' : ''}" data-project-id="${escapeHtml(p.id)}" title="${escapeHtml(labelTitle)}">
+          <span class="project-name">${escapeHtml(p.title)}${dupTitle ? ` <span class="proj-env-tag">${escapeHtml(p.environmentName)}</span>` : ''}</span>
           <span class="proj-badges">
             ${workCount > 0 ? `<span class="proj-badge proj-badge-work">${workCount}⚡</span>` : ''}
             ${unreadCount > 0 ? `<span class="proj-badge proj-badge-unread">${unreadCount}✨</span>` : ''}
@@ -1009,7 +1111,12 @@ function renderHeaderStatsAndRail() {
   syncToggle('toggle-subagents', state.showSubagents);
   syncToggle('toggle-archived', state.showArchived);
 
-  const hasFilters = Boolean(state.search || state.projectId !== 'all' || state.kpiFilter !== 'active');
+  const hasFilters = Boolean(
+    state.search ||
+    state.environmentId !== 'all' ||
+    state.projectId !== 'all' ||
+    state.kpiFilter !== 'active'
+  );
   document.getElementById('btn-reset-filters').classList.toggle('hidden', !hasFilters);
 }
 
@@ -1051,7 +1158,7 @@ function renderBoard() {
   const firstRects = new Map();
   if (!prefersReducedMotion()) {
     for (const node of container.querySelectorAll('.sticky-note[data-thread-id]')) {
-      firstRects.set(node.dataset.threadId, node.getBoundingClientRect());
+      firstRects.set(node.dataset.noteKey || node.dataset.threadId, node.getBoundingClientRect());
     }
   }
 
@@ -1118,8 +1225,8 @@ function renderBoard() {
     let moveIdx = 0;
 
     for (const entry of renderedEntries) {
-      const { el, threadId, statusChanged } = entry;
-      const first = firstRects.get(threadId);
+      const { el, noteKey, threadId, statusChanged } = entry;
+      const first = firstRects.get(noteKey || threadId);
 
       if (el._flipAnim) {
         el._flipAnim.cancel();
@@ -1253,10 +1360,10 @@ function renderBoard() {
 
 function detectTransitions(prevSnap, nextSnap) {
   if (!prevSnap || !nextSnap) return;
-  const prevMap = new Map(prevSnap.threads.map((t) => [t.threadId, t]));
+  const prevMap = new Map(prevSnap.threads.map((t) => [getNoteKey(t), t]));
   for (const t of nextSnap.threads) {
     if (t.isSubagent) continue;
-    const prev = prevMap.get(t.threadId);
+    const prev = prevMap.get(getNoteKey(t));
     if (!prev) continue;
     if (prev.bucket === 'working' && t.bucket === 'done') {
       showToast({
@@ -1264,18 +1371,20 @@ function detectTransitions(prevSnap, nextSnap) {
         title: `✨ Finished: ${t.title}`,
         subtitle: `${t.projectTitle}${t.lastDurationMs ? ` · ${formatDuration(t.lastDurationMs)}` : ''}`,
         threadId: t.threadId,
+        environmentId: t.environmentId || null,
       });
       playAlertTone('done');
-      notifyBrowser('T3 Deck · Finished', `${t.title} (${t.projectTitle})`, t.threadId);
+      notifyBrowser('T3 Deck · Finished', `${t.title} (${t.projectTitle})`, t.threadId, t.environmentId || null);
     } else if (prev.bucket !== 'attention' && t.bucket === 'attention') {
       showToast({
         kind: 'attention',
         title: `🔔 ${t.statusLabel}: ${t.title}`,
         subtitle: t.projectTitle,
         threadId: t.threadId,
+        environmentId: t.environmentId || null,
       });
       playAlertTone('attention');
-      notifyBrowser(`T3 Deck · ${t.statusLabel}`, `${t.title} (${t.projectTitle})`, t.threadId);
+      notifyBrowser(`T3 Deck · ${t.statusLabel}`, `${t.title} (${t.projectTitle})`, t.threadId, t.environmentId || null);
     }
   }
 }
@@ -1302,8 +1411,10 @@ function animateDrawerSections(containerEl) {
   }
 }
 
-async function openInspector(threadId) {
+async function openInspector(threadId, envId = null) {
+  const thread = findThreadInSnapshot(threadId, envId);
   state.inspectedThreadId = threadId;
+  state.inspectedEnvId = envId || thread?.environmentId || null;
   state.scheduledDrawerOpen = false;
   const schedDrawer = document.getElementById('scheduled-drawer');
   schedDrawer.classList.remove('is-open');
@@ -1324,11 +1435,13 @@ async function openInspector(threadId) {
 async function refreshInspector(animateEntrance = false) {
   if (!state.inspectedThreadId) return;
   const id = state.inspectedThreadId;
+  const envId = state.inspectedEnvId;
+  const qs = envId ? `?env=${encodeURIComponent(envId)}` : '';
   try {
-    const res = await fetch(`/api/thread/${encodeURIComponent(id)}`);
+    const res = await fetch(`/api/thread/${encodeURIComponent(id)}${qs}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const detail = await res.json();
-    if (state.inspectedThreadId !== id) return;
+    if (state.inspectedThreadId !== id || state.inspectedEnvId !== envId) return;
     renderInspectorContent(detail, animateEntrance);
   } catch (err) {
     document.getElementById('drawer-content').innerHTML = `
@@ -1345,6 +1458,8 @@ function renderInspectorContent(detail, animateEntrance = false) {
   const { thread, messages, runs, subagents, scheduledTasks } = detail;
   const content = document.getElementById('drawer-content');
   const vs = getVisualStatus(thread);
+  const showEnv = hasMultipleEnvironments() && Boolean(thread.environmentName);
+  const envAttr = `data-env-id="${escapeHtml(thread.environmentId || '')}"`;
 
   const stepIcon = (st) => {
     if (st === 'completed' || st === 'done') return '<span class="step-icon step-completed">✓</span>';
@@ -1360,12 +1475,13 @@ function renderInspectorContent(detail, animateEntrance = false) {
       <div>
         <div class="note-eyebrow" style="margin-bottom:4px;">
           ${renderStatusPill(thread, vs)}
+          ${showEnv ? `<span class="env-badge ${thread.isRemote ? 'is-remote' : 'is-local'}">${escapeHtml(thread.environmentName)}</span>` : ''}
           <span>${escapeHtml(thread.projectTitle)}</span>
         </div>
         <h2 id="drawer-title">${escapeHtml(thread.title)}</h2>
       </div>
       <div class="note-actions">
-        <button type="button" class="btn-sm btn-open" data-action="open" data-target="desktop" data-thread-id="${escapeHtml(thread.threadId)}">Desktop ↗</button>
+        <button type="button" class="btn-sm btn-open" data-action="open" data-target="desktop" data-thread-id="${escapeHtml(thread.threadId)}" ${envAttr}>Desktop ↗</button>
         ${webHref ? `<a class="btn-sm" href="${escapeHtml(webHref)}" target="_blank" rel="noopener noreferrer">Web ↗</a>` : ''}
         <button type="button" class="drawer-close" data-action="close-drawer" aria-label="Close">✕</button>
       </div>
@@ -1381,6 +1497,7 @@ function renderInspectorContent(detail, animateEntrance = false) {
       ` : ''}
 
       <div class="meta-kv">
+        ${showEnv ? `<div class="meta-kv-item"><span>Environment</span><strong>${escapeHtml(thread.environmentName)}</strong></div>` : ''}
         <div class="meta-kv-item"><span>Model</span><strong>${escapeHtml(thread.model || '—')}</strong></div>
         <div class="meta-kv-item"><span>Updated</span><strong>${escapeHtml(formatRelativeTime(thread.updatedAt))}</strong></div>
         <div class="meta-kv-item"><span>Branch</span><strong>${escapeHtml(thread.branch || '—')}</strong></div>
@@ -1442,7 +1559,7 @@ function renderInspectorContent(detail, animateEntrance = false) {
                 <span>${escapeHtml(sa.status)}${sa.durationMs ? ` · ${escapeHtml(formatDuration(sa.durationMs))}` : ''}</span>
               </div>
               ${sa.resultPreview ? `<div class="msg-body">${escapeHtml(sa.resultPreview)}</div>` : ''}
-              ${sa.childThreadId ? `<div style="margin-top:6px;"><button type="button" class="btn-sm" data-action="inspect" data-thread-id="${escapeHtml(sa.childThreadId)}">Inspect Subagent</button></div>` : ''}
+              ${sa.childThreadId ? `<div style="margin-top:6px;"><button type="button" class="btn-sm" data-action="inspect" data-thread-id="${escapeHtml(sa.childThreadId)}" ${envAttr}>Inspect Subagent</button></div>` : ''}
             </div>
           `).join('')}
         </div>
@@ -1522,7 +1639,7 @@ function renderScheduledDrawer(animateEntrance = false) {
               <span class="status-pill ${st.enabled ? 'working' : 'settled'}">${st.enabled ? 'Active' : 'Paused'}</span>
               <span class="time-tag">${escapeHtml(st.scheduleLabel)}</span>
             </div>
-            <div class="note-eyebrow">${escapeHtml(st.projectTitle)}</div>
+            <div class="note-eyebrow">${hasMultipleEnvironments() && st.environmentName ? `<span class="env-badge ${st.isRemote ? 'is-remote' : 'is-local'}">${escapeHtml(st.environmentName)}</span>` : ''}<span>${escapeHtml(st.projectTitle)}</span></div>
             <h3 class="note-title" style="cursor:default;">${escapeHtml(st.title)}</h3>
           </div>
           <div class="note-bottom-section">
@@ -1537,8 +1654,8 @@ function renderScheduledDrawer(animateEntrance = false) {
               <div class="note-footer">
                 <span class="time-tag">Linked thread</span>
                 <div class="note-actions">
-                  <button type="button" class="btn-sm" data-action="inspect" data-thread-id="${escapeHtml(st.threadId)}">Inspect</button>
-                  <button type="button" class="btn-sm btn-open" data-action="open" data-thread-id="${escapeHtml(st.threadId)}">Open ↗</button>
+                  <button type="button" class="btn-sm" data-action="inspect" data-thread-id="${escapeHtml(st.threadId)}" data-env-id="${escapeHtml(st.environmentId || '')}">Inspect</button>
+                  <button type="button" class="btn-sm btn-open" data-action="open" data-thread-id="${escapeHtml(st.threadId)}" data-env-id="${escapeHtml(st.environmentId || '')}">Open ↗</button>
                 </div>
               </div>
             ` : ''}
@@ -1552,6 +1669,7 @@ function renderScheduledDrawer(animateEntrance = false) {
 
 function closeDrawers() {
   state.inspectedThreadId = null;
+  state.inspectedEnvId = null;
   state.scheduledDrawerOpen = false;
   const backdrop = document.getElementById('drawer-backdrop');
   const inspDrawer = document.getElementById('inspector-drawer');
@@ -1588,10 +1706,21 @@ function applyThemeAndPrefsToControls() {
   syncSegmentedIndicator();
 }
 
-function setConnStatus(mode, label) {
+function setConnStatus(mode, label, title = null) {
   const pill = document.getElementById('conn-pill');
   pill.className = `conn-pill ${mode}`;
+  if (title) pill.title = title;
   document.getElementById('conn-label').textContent = label;
+}
+
+function updateLiveConnectionPill(snap) {
+  const offlineRemotes = (snap?.environments || []).filter((e) => !e.isLocal && e.status === 'offline');
+  if (offlineRemotes.length > 0) {
+    const names = offlineRemotes.map((e) => `${e.name}${e.error ? ` (${e.error})` : ''}`).join(', ');
+    setConnStatus('connecting', `Live · ${offlineRemotes.length} offline`, `Offline remote(s): ${names}`);
+  } else {
+    setConnStatus('live', 'Live', 'Live SQLite projection stream');
+  }
 }
 
 function connectStream() {
@@ -1603,7 +1732,7 @@ function connectStream() {
     es = new EventSource('/api/stream');
 
     es.addEventListener('open', () => {
-      setConnStatus('live', 'Live');
+      updateLiveConnectionPill(state.snapshot);
     });
 
     es.addEventListener('snapshot', (evt) => {
@@ -1612,7 +1741,7 @@ function connectStream() {
         const prevSnap = state.snapshot;
         state.snapshot = nextSnap;
         statusOrderTracker.sync(nextSnap.threads || []);
-        setConnStatus('live', 'Live');
+        updateLiveConnectionPill(nextSnap);
         renderBoard();
         if (prevSnap) detectTransitions(prevSnap, nextSnap);
         if (state.inspectedThreadId) refreshInspector();
@@ -1656,17 +1785,17 @@ function toggleRail() {
 
 function bindEvents() {
   document.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-action], [data-kpi], [data-project-id], [data-layout]');
+    const target = e.target.closest('[data-action], [data-kpi], [data-env-filter], [data-project-id], [data-layout]');
     if (!target) return;
 
     if (target.dataset.action === 'open') {
       e.preventDefault();
-      openThread(target.dataset.threadId, target.dataset.target || null);
+      openThread(target.dataset.threadId, target.dataset.target || null, target.dataset.envId || null);
       return;
     }
     if (target.dataset.action === 'inspect') {
       e.preventDefault();
-      openInspector(target.dataset.threadId);
+      openInspector(target.dataset.threadId, target.dataset.envId || null);
       return;
     }
     if (target.dataset.action === 'close-drawer') {
@@ -1714,6 +1843,20 @@ function bindEvents() {
     if (target.dataset.kpi) {
       const k = target.dataset.kpi;
       state.kpiFilter = k === 'active' || state.kpiFilter === k ? 'active' : k;
+      closeMobileRailIfNeeded();
+      renderBoard();
+      return;
+    }
+
+    if (target.dataset.envFilter) {
+      const nextEnv = target.dataset.envFilter;
+      state.environmentId = nextEnv === 'all' || state.environmentId === nextEnv ? 'all' : nextEnv;
+      if (state.environmentId !== 'all' && state.projectId !== 'all') {
+        const selectedProj = state.snapshot?.projects?.find((p) => p.id === state.projectId);
+        if (selectedProj && selectedProj.environmentId !== state.environmentId) {
+          state.projectId = 'all';
+        }
+      }
       closeMobileRailIfNeeded();
       renderBoard();
       return;
@@ -1795,6 +1938,7 @@ function bindEvents() {
 
   document.getElementById('btn-reset-filters').addEventListener('click', () => {
     state.search = '';
+    state.environmentId = 'all';
     state.projectId = 'all';
     state.kpiFilter = 'active';
     searchInput.value = '';

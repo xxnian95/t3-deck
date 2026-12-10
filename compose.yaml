@@ -20,8 +20,51 @@ services:
       T3_HOME: "/data/t3"
       T3_DOCKER: "1"
       T3_REOPEN_ON_WAL_CHANGE: "1"
+      T3_ENV_NAME: "${T3_ENV_NAME:-}"
+      T3_DECK_TOKEN: "${T3_DECK_TOKEN:-}"
+      T3_REMOTES: "${T3_REMOTES:-}"
+      T3_REMOTES_FILE: "${T3_REMOTES_FILE:-}"
     ports:
       - "${T3_DECK_BIND:-127.0.0.1}:${PORT:-3774}:3774"
+    volumes:
+      - "${T3_USERDATA_DIR:-${HOME}/.t3/userdata}:/data/t3/userdata:ro"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  t3-deck-spoke:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: t3-deck:latest
+    container_name: t3-deck-spoke
+    profiles:
+      - spoke
+    network_mode: "${T3_DECK_NETWORK_MODE:-bridge}"
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3774"
+      T3_HOME: "/data/t3"
+      T3_DOCKER: "1"
+      T3_REOPEN_ON_WAL_CHANGE: "1"
+      T3_ENV_NAME: "${T3_ENV_NAME:-}"
+      T3_DECK_TOKEN: "${T3_DECK_SPOKE_TOKEN:-}"
+    command:
+      - sh
+      - -c
+      - 'if [ -z "$${T3_DECK_TOKEN:-}" ]; then echo "Error: Set T3_DECK_SPOKE_TOKEN when running the spoke profile" >&2; exit 1; fi; exec node --no-warnings=ExperimentalWarning server.mjs'
+    ports:
+      - "${T3_DECK_SPOKE_BIND:-127.0.0.1}:${T3_DECK_SPOKE_PORT:-3775}:3774"
     volumes:
       - "${T3_USERDATA_DIR:-${HOME}/.t3/userdata}:/data/t3/userdata:ro"
     logging:

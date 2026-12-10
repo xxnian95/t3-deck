@@ -125,20 +125,59 @@ Remove the LaunchAgent anytime:
 ./uninstall-launchagent.sh
 ```
 
+## Multi-Machine Setup (Remote Environments)
+
+If you use T3 Connect to link two machines (for example laptop and studio-mac), T3 Deck can aggregate remote machines into one live sticky-note wall while keeping Open ↗ deep links working through your local T3 Desktop app.
+
+1. Start T3 Deck on the remote machine (reachable over LAN, Tailscale, or an SSH tunnel) with an optional read-only Bearer token:
+
+```bash
+T3_DECK_TOKEN="replace-with-random-token" t3-deck --host 0.0.0.0 --port 3774
+```
+
+2. Configure your local hub via ~/.t3-deck/remotes.json (or pass --remote / T3_REMOTES):
+
+```json
+[
+  {
+    "name": "studio-mac",
+    "url": "http://studio-mac.local:3774",
+    "token": "replace-with-random-token"
+  }
+]
+```
+
+Or pass remotes directly on launch:
+
+```bash
+t3-deck --remote "studio-mac=http://studio-mac.local:3774" --open
+```
+
+For Docker Compose deployments, [compose.yaml](compose.yaml) also provides an optional `spoke` profile (auto-enabled by [docker-deploy.sh](docker-deploy.sh) when `T3_DECK_SPOKE_TOKEN` is set) so a host can keep its unauthenticated browser hub strictly on loopback (`127.0.0.1:3774`) while exposing a separate Bearer-authenticated local-only spoke container on port `3775`.
+
+When multiple environments are active, the left sidebar displays an Environments section with live online/offline indicators, each note shows its machine badge, and clicking Open ↗ launches the remote thread directly inside T3 Desktop over T3 Connect.
+
 ## Configuration
 
-Copy [`.env.example`](.env.example) to `.env` (optional) or export environment variables:
+Copy .env.example to .env (optional) or export environment variables:
 
 | Variable | Default | Description |
 |---|---|---|
-| `PORT` | `3774` | Dashboard HTTP listen / host port |
-| `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Server bind address inside process |
-| `T3_DECK_BIND` | `127.0.0.1` | Host interface mapped by Docker Compose (`127.0.0.1:3774:3774`) |
-| `T3_HOME` | `~/.t3` (`/data/t3` in Docker) | Base T3 directory containing `userdata/statev2.sqlite` |
-| `T3_DB_PATH` | `<T3_HOME>/userdata/statev2.sqlite` | Direct path override to SQLite DB |
-| `T3_USERDATA_DIR` | `${HOME}/.t3/userdata` | Host userdata directory mounted `:ro` into Docker |
-| `T3_REOPEN_ON_WAL_CHANGE` | `0` (`1` in Docker) | Reopen read-only handle when DB/WAL stats change across VirtioFS |
-| `T3_DECK_NETWORK_MODE` | `bridge` | Docker Compose network mode (avoids extra bridge subnet allocation) |
+| PORT | 3774 | Dashboard HTTP listen / host port |
+| HOST | 127.0.0.1 (0.0.0.0 in Docker) | Server bind address inside process |
+| T3_DECK_BIND | 127.0.0.1 | Host interface mapped by Docker Compose (127.0.0.1:3774:3774) |
+| T3_HOME | ~/.t3 (/data/t3 in Docker) | Base T3 directory containing userdata/statev2.sqlite |
+| T3_DB_PATH | userdata/statev2.sqlite under T3_HOME | Direct path override to SQLite DB |
+| T3_USERDATA_DIR | ${HOME}/.t3/userdata | Host userdata directory mounted :ro into Docker |
+| T3_REOPEN_ON_WAL_CHANGE | 0 (1 in Docker) | Reopen read-only handle when DB/WAL stats change across VirtioFS |
+| T3_DECK_NETWORK_MODE | bridge | Docker Compose network mode (avoids extra bridge subnet allocation) |
+| T3_ENV_NAME | settings.json environmentName or Local | Display name shown for this machine in multi-environment mode |
+| T3_DECK_TOKEN | unset | Optional Bearer token required on /api/* when exposing T3 Deck on LAN or Tailscale |
+| T3_REMOTES | unset | Comma-separated Name=URL specs or JSON array of remote T3 Deck instances |
+| T3_REMOTES_FILE | ~/.t3-deck/remotes.json | Path to JSON config listing remote T3 Deck instances |
+| T3_DECK_SPOKE_BIND | 127.0.0.1 | Host interface mapped by the optional Compose `spoke` profile (`t3-deck-spoke`) |
+| T3_DECK_SPOKE_PORT | 3775 | Host port mapped by the optional Compose `spoke` profile (`t3-deck-spoke`) |
+| T3_DECK_SPOKE_TOKEN | unset | Required Bearer token when running `t3-deck-spoke`; auto-enables `spoke` in `docker-deploy.sh` |
 
 ## Keyboard Shortcuts
 
@@ -152,7 +191,7 @@ Copy [`.env.example`](.env.example) to `.env` (optional) or export environment v
 - **Strictly Read-Only DB Access**: SQLite is opened with `{ readOnly: true }`, `PRAGMA query_only = ON`, and `PRAGMA temp_store = MEMORY`. Docker mounts `userdata` with `:ro`.
 - **Hardened Container**: Runs with `read_only: true` root filesystem, `cap_drop: [ALL]`, `no-new-privileges:true`, and loopback-only binding (`127.0.0.1`) by default.
 - **No Secret Leakage**: SQL queries explicitly omit sensitive columns (such as `webhook_token` and `webhook_secret` in `scheduled_tasks`).
-- **Validated Open Target**: `POST /api/open` only accepts `{ target: "new" }` or an existing `threadId` present in T3's SQLite store.
+- **Validated Open Target**: `POST /api/open` only accepts `{ target: "new" }` or an existing local or connected remote `threadId` (never arbitrary URLs).
 
 ## Development & Testing
 
@@ -170,12 +209,13 @@ Pushing a version tag matching v* (matching package.json version) triggers [.git
 
 ## Architecture
 
-- [`bin/t3-deck.mjs`](bin/t3-deck.mjs) — CLI entrypoint supporting flags (`--host`, `--port`, `--t3-home`, `--db`, `--open`, `--version`, `--help`)
-- [`server.mjs`](server.mjs) — Native Node.js HTTP + SSE server and static asset handler
-- [`lib/t3-store.mjs`](lib/t3-store.mjs) — Read-only SQLite store, status classification, unread tracking, and status-entry timestamp computation
-- [`public/index.html`](public/index.html), [`public/app.css`](public/app.css), [`public/app.js`](public/app.js) — Obsidian Glass Studio frontend
-- [`Dockerfile`](Dockerfile), [`compose.yaml`](compose.yaml), [`docker-deploy.sh`](docker-deploy.sh) — Hardened Docker Desktop deployment
-- [test/t3-store.test.mjs](test/t3-store.test.mjs), [test/cli.test.mjs](test/cli.test.mjs) — Unit, CLI, synthetic SQLite fixture, and HTTP/SSE integration test suites
+- [bin/t3-deck.mjs](bin/t3-deck.mjs) — CLI entrypoint supporting flags (--host, --port, --t3-home, --db, --env-name, --remote, --remotes-file, --token, --open, --version, --help)
+- [server.mjs](server.mjs) — Native Node.js HTTP + SSE server, optional Bearer auth, and static asset handler
+- [lib/t3-store.mjs](lib/t3-store.mjs) — Read-only SQLite store, status classification, unread tracking, and status-entry timestamp computation
+- [lib/remote-hub.mjs](lib/remote-hub.mjs) — Multi-source SSE aggregator, remote detail proxy, and snapshot merger
+- [public/index.html](public/index.html), [public/app.css](public/app.css), [public/app.js](public/app.js) — Obsidian Glass Studio frontend
+- [Dockerfile](Dockerfile), [compose.yaml](compose.yaml), [docker-deploy.sh](docker-deploy.sh) — Hardened Docker Desktop deployment
+- [test/t3-store.test.mjs](test/t3-store.test.mjs), [test/cli.test.mjs](test/cli.test.mjs), [test/remote-hub.test.mjs](test/remote-hub.test.mjs) — Unit, CLI, remote aggregation, synthetic SQLite fixture, and HTTP/SSE integration test suites
 
 ## License
 

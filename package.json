@@ -27,7 +27,7 @@
   "scripts": {
     "start": "node --no-warnings=ExperimentalWarning server.mjs",
     "test": "node --no-warnings=ExperimentalWarning --test test/*.test.mjs",
-    "check": "node --check server.mjs && node --check bin/t3-deck.mjs && node --check lib/t3-store.mjs && node --check public/app.js && bash -n start.sh stop.sh docker-deploy.sh install-launchagent.sh uninstall-launchagent.sh",
+    "check": "node --check server.mjs && node --check bin/t3-deck.mjs && node --check lib/t3-store.mjs && node --check lib/remote-hub.mjs && node --check public/app.js && bash -n start.sh stop.sh docker-deploy.sh install-launchagent.sh uninstall-launchagent.sh",
     "docker:deploy": "./docker-deploy.sh",
     "docker:logs": "docker compose logs -f",
     "docker:down": "docker compose down"
