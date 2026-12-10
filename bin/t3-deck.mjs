@@ -30,19 +30,27 @@ Usage:
   t3-deck [options]
 
 Options:
-  -H, --host <addr>      Bind host address (default: 127.0.0.1, or HOST env)
-  -p, --port <port>      Listen port, 0 for ephemeral (default: 3774, or PORT env)
-      --t3-home <dir>    Base T3 directory containing userdata/statev2.sqlite (or T3_HOME env)
-      --db <path>        Direct path to T3 SQLite database (or T3_DB_PATH env)
-  -o, --open             Open the dashboard URL in your default browser after startup
-  -v, --version          Print version and exit
-  -h, --help             Print this help message and exit
+  -H, --host <addr>       Bind host address (default: 127.0.0.1, or HOST env)
+  -p, --port <port>       Listen port, 0 for ephemeral (default: 3774, or PORT env)
+      --t3-home <dir>     Base T3 directory containing userdata/statev2.sqlite (or T3_HOME env)
+      --db <path>         Direct path to T3 SQLite database (or T3_DB_PATH env)
+      --env-name <name>   Display name for this machine (or T3_ENV_NAME env)
+      --remote <spec>     Remote T3 Deck URL or Name=URL (repeatable; or T3_REMOTES env)
+      --remotes-file <p>  Path to remotes JSON config (default: ~/.t3-deck/remotes.json)
+      --token <secret>    Optional Bearer token required on API routes (or T3_DECK_TOKEN env)
+  -o, --open              Open the dashboard URL in your default browser after startup
+  -v, --version           Print version and exit
+  -h, --help              Print this help message and exit
 
 Environment variables:
-  HOST                   Default listen host if --host is not set
-  PORT                   Default listen port if --port is not set
-  T3_HOME                Base T3 directory (defaults to ~/.t3)
-  T3_DB_PATH             Direct path to statev2.sqlite`;
+  HOST                    Default listen host if --host is not set
+  PORT                    Default listen port if --port is not set
+  T3_HOME                 Base T3 directory (defaults to ~/.t3)
+  T3_DB_PATH              Direct path to statev2.sqlite
+  T3_ENV_NAME             Display name for this machine
+  T3_REMOTES              Comma-separated Name=URL list or JSON array of remote sources
+  T3_REMOTES_FILE         Path to JSON file listing remote T3 Deck sources
+  T3_DECK_TOKEN           Optional Bearer token protecting API endpoints`;
 }
 
 function validatePort(rawPort, sourceLabel) {
@@ -80,6 +88,10 @@ export function parseCliArgs(argv, env = process.env) {
   let rawPort = env.PORT !== undefined && env.PORT !== '' ? env.PORT : '3774';
   let t3Home = env.T3_HOME || undefined;
   let dbPath = env.T3_DB_PATH || undefined;
+  let envName = env.T3_ENV_NAME || undefined;
+  const remotes = [];
+  let remotesFile = env.T3_REMOTES_FILE || undefined;
+  let token = env.T3_DECK_TOKEN || undefined;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -140,6 +152,22 @@ export function parseCliArgs(argv, env = process.env) {
       dbPath = consumeValue(flag);
       continue;
     }
+    if (flag === '--env-name') {
+      envName = consumeValue(flag);
+      continue;
+    }
+    if (flag === '--remote') {
+      remotes.push(consumeValue(flag));
+      continue;
+    }
+    if (flag === '--remotes-file') {
+      remotesFile = consumeValue(flag);
+      continue;
+    }
+    if (flag === '--token') {
+      token = consumeValue(flag);
+      continue;
+    }
 
     if (arg.startsWith('-')) {
       throw new Error(`Unknown option: ${arg}`);
@@ -157,6 +185,10 @@ export function parseCliArgs(argv, env = process.env) {
     port,
     t3Home,
     dbPath,
+    envName,
+    remotes,
+    remotesFile,
+    token,
   };
 }
 
@@ -209,12 +241,27 @@ async function main() {
   const store = createT3Store({
     t3Home: opts.t3Home,
     dbPath: opts.dbPath,
+    environmentName: opts.envName,
   });
-  const boardServer = createBoardServer({
-    store,
-    host: opts.host,
-    port: opts.port,
-  });
+
+  let boardServer;
+  try {
+    boardServer = createBoardServer({
+      store,
+      host: opts.host,
+      port: opts.port,
+      authToken: opts.token,
+      remotes: opts.remotes,
+      remotesFile: opts.remotesFile,
+      mergeEnvRemotes: true,
+      loadDefaultRemotesFile: true,
+    });
+  } catch (err) {
+    store.close();
+    console.error(`Error: ${err?.message || err}`);
+    process.exitCode = 2;
+    return;
+  }
 
   let shuttingDown = false;
   const handleSignal = () => {
@@ -230,6 +277,10 @@ async function main() {
     const boundHost = typeof addr === 'object' && addr ? addr.address : opts.host;
     const boundPort = typeof addr === 'object' && addr ? addr.port : opts.port;
     console.log(`T3 Deck listening at http://${formatListenHost(boundHost)}:${boundPort}`);
+    const remoteList = boardServer.remoteHub?.getHealthSummary?.() || [];
+    if (remoteList.length > 0) {
+      console.log(`Aggregating ${remoteList.length} remote environment(s): ${remoteList.map((r) => r.name).join(', ')}`);
+    }
 
     if (opts.open) {
       const targetUrl = buildOpenUrl(boundHost, boundPort);

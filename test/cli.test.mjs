@@ -64,6 +64,10 @@ test('parseCliArgs handles defaults, env fallbacks, CLI flags, and validation er
     port: 3774,
     t3Home: undefined,
     dbPath: undefined,
+    envName: undefined,
+    remotes: [],
+    remotesFile: undefined,
+    token: undefined,
   });
 
   const fromEnv = parseCliArgs([], {
@@ -71,6 +75,9 @@ test('parseCliArgs handles defaults, env fallbacks, CLI flags, and validation er
     PORT: '0',
     T3_HOME: '/tmp/t3-home',
     T3_DB_PATH: '/tmp/custom.sqlite',
+    T3_ENV_NAME: 'primary-mac',
+    T3_REMOTES_FILE: '/tmp/remotes.json',
+    T3_DECK_TOKEN: 'env-secret',
   });
   assert.deepEqual(fromEnv, {
     help: false,
@@ -80,6 +87,10 @@ test('parseCliArgs handles defaults, env fallbacks, CLI flags, and validation er
     port: 0,
     t3Home: '/tmp/t3-home',
     dbPath: '/tmp/custom.sqlite',
+    envName: 'primary-mac',
+    remotes: [],
+    remotesFile: '/tmp/remotes.json',
+    token: 'env-secret',
   });
 
   const spaceFlags = parseCliArgs([
@@ -87,8 +98,13 @@ test('parseCliArgs handles defaults, env fallbacks, CLI flags, and validation er
     '-p', '4123',
     '--t3-home', '/tmp/override-home',
     '--db', '/tmp/override.sqlite',
+    '--env-name', 'studio-mac',
+    '--remote', 'primary-mac=http://10.0.0.1:3774',
+    '--remote', 'http://10.0.0.3:3774',
+    '--remotes-file', '/tmp/override-remotes.json',
+    '--token', 'cli-secret',
     '-o',
-  ], { HOST: '0.0.0.0', PORT: '9999' });
+  ], { HOST: '0.0.0.0', PORT: '9999', T3_ENV_NAME: 'old', T3_DECK_TOKEN: 'old-tok' });
   assert.deepEqual(spaceFlags, {
     help: false,
     version: false,
@@ -97,6 +113,10 @@ test('parseCliArgs handles defaults, env fallbacks, CLI flags, and validation er
     port: 4123,
     t3Home: '/tmp/override-home',
     dbPath: '/tmp/override.sqlite',
+    envName: 'studio-mac',
+    remotes: ['primary-mac=http://10.0.0.1:3774', 'http://10.0.0.3:3774'],
+    remotesFile: '/tmp/override-remotes.json',
+    token: 'cli-secret',
   });
 
   const equalsFlags = parseCliArgs([
@@ -104,6 +124,10 @@ test('parseCliArgs handles defaults, env fallbacks, CLI flags, and validation er
     '--port=0',
     '--t3-home=/tmp/eq-home',
     '--db=/tmp/eq.sqlite',
+    '--env-name=eq-mac',
+    '--remote=Box=http://127.0.0.1:3880',
+    '--remotes-file=/tmp/eq-remotes.json',
+    '--token=eq-tok',
     '--open',
     '--help',
     '--version',
@@ -116,12 +140,18 @@ test('parseCliArgs handles defaults, env fallbacks, CLI flags, and validation er
     port: 0,
     t3Home: '/tmp/eq-home',
     dbPath: '/tmp/eq.sqlite',
+    envName: 'eq-mac',
+    remotes: ['Box=http://127.0.0.1:3880'],
+    remotesFile: '/tmp/eq-remotes.json',
+    token: 'eq-tok',
   });
 
   assert.throws(() => parseCliArgs(['--unknown'], {}), /Unknown option: --unknown/);
   assert.throws(() => parseCliArgs(['positional'], {}), /Unexpected argument: positional/);
   assert.throws(() => parseCliArgs(['--port'], {}), /Missing value for --port/);
   assert.throws(() => parseCliArgs(['--host='], {}), /Missing value for --host/);
+  assert.throws(() => parseCliArgs(['--remote='], {}), /Missing value for --remote/);
+  assert.throws(() => parseCliArgs(['--token'], {}), /Missing value for --token/);
 
   for (const badPort of ['abc', '-1', '70000', '1.5']) {
     assert.throws(() => parseCliArgs(['--port', badPort], {}), /Invalid port/);
