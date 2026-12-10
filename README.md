@@ -21,7 +21,27 @@ A zero-dependency, read-only **Obsidian Glass** live dashboard (sticky-note wall
 
 ## Quick Start
 
-### Option 1: Docker Compose (Auto-Bootstraps with Docker Desktop)
+### Option 1: Homebrew (macOS / Linux)
+
+```bash
+# Install from tap
+brew install xxnian95/tap/t3-deck
+
+# Launch in foreground and open browser
+t3-deck --open
+```
+
+- Custom port: `t3-deck --port 3880 --open`
+- Run as a background service (LaunchAgent on macOS / systemd on Linux):
+  ```bash
+  brew services start t3-deck
+  brew services stop t3-deck
+  brew services restart t3-deck
+  ```
+- Customize `PORT`, `HOST`, or `T3_HOME` for the service in `~/.homebrew/services/t3-deck.env`.
+- Upgrade to the latest release: `brew upgrade xxnian95/tap/t3-deck`
+
+### Option 2: Docker Compose (Auto-Bootstraps with Docker Desktop)
 
 Runs in a hardened Linux container on `http://127.0.0.1:3774` with `restart: unless-stopped`, so opening Docker Desktop automatically starts the dashboard:
 
@@ -37,7 +57,7 @@ Useful Compose commands (from the repository root):
 
 > **How deep links work in Docker mode**: Because Linux containers cannot invoke your host OS desktop launcher directly, `POST /api/open` returns `{ ok: true, mode: "client", url: "t3code://..." }` and the browser triggers your host `t3code://` handler directly.
 
-### Option 2: Native Node.js (macOS / Linux)
+### Option 3: Native Node.js (macOS / Linux, from source)
 
 Requires **Node.js `>=22.5.0`** (for built-in `node:sqlite`):
 
@@ -53,7 +73,7 @@ npm start
 - Stop background server: `./stop.sh`
 - Custom port: `PORT=3880 ./start.sh`
 
-### Option 3: macOS LaunchAgent (Native Auto-Start Without Docker)
+### Option 4: macOS LaunchAgent (Native Auto-Start Without Docker, from source)
 
 ```bash
 ./install-launchagent.sh
@@ -106,6 +126,7 @@ npm test
 
 ## Architecture
 
+- [`bin/t3-deck.mjs`](bin/t3-deck.mjs) — CLI entrypoint supporting flags (`--host`, `--port`, `--t3-home`, `--db`, `--open`, `--version`, `--help`)
 - [`server.mjs`](server.mjs) — Native Node.js HTTP + SSE server and static asset handler
 - [`lib/t3-store.mjs`](lib/t3-store.mjs) — Read-only SQLite store, status classification, unread tracking, and status-entry timestamp computation
 - [`public/index.html`](public/index.html), [`public/app.css`](public/app.css), [`public/app.js`](public/app.js) — Obsidian Glass Studio frontend
