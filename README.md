@@ -10,6 +10,35 @@ A zero-dependency, read-only **Obsidian Glass** live dashboard (sticky-note wall
 
 *All screenshots above are generated from synthetic mock data.*
 
+## Quick Start
+
+Install and launch T3 Deck with Homebrew on macOS or Linux:
+
+```bash
+# Install from the tap
+brew install xxnian95/tap/t3-deck
+
+# Start in the foreground and open your browser
+t3-deck --open
+```
+
+Manage T3 Deck as a background service (LaunchAgent on macOS or systemd on Linux):
+
+```bash
+brew services start t3-deck
+brew services restart t3-deck
+brew services stop t3-deck
+```
+
+Run on a custom port or upgrade to the latest release:
+
+```bash
+t3-deck --port 3880 --open
+brew upgrade xxnian95/tap/t3-deck
+```
+
+To customize PORT, HOST, or T3_HOME for the background service, set them in ~/.homebrew/services/t3-deck.env and run brew services restart t3-deck.
+
 ## Features
 
 - **6 Color-Coded Sticky Note States**: Instant visual separation between **Attention** (amber/yellow), **Working** (cyan halo + live timer), **Done · Unread** (green halo), **Done · Read** (low-key charcoal/slate), **Settled / Snoozed** (collapsible tray), and **Archived**.
@@ -19,44 +48,11 @@ A zero-dependency, read-only **Obsidian Glass** live dashboard (sticky-note wall
 - **Deep Inspection Without Leaving the Wall**: Slide-over **Inspect** drawer (metadata, linked PRs/issues, plan checklist, subagents, turns, and message preview) plus a **Scheduled Tasks** drawer and one-click **Open ↗** deep-linking into T3 Desktop (`t3code://`), T3 Web, or Local Web.
 - **Zero Runtime Dependencies**: Built purely on Node.js 22 built-ins (`node:http`, `node:sqlite`) and vanilla browser ES modules/CSS.
 
-## Quick Start
+## Other Installation Methods
 
-### Option 1: Homebrew (macOS / Linux)
+### Docker (GHCR Image or Docker Compose)
 
-```bash
-# Install from tap
-brew install xxnian95/tap/t3-deck
-
-# Launch in foreground and open browser
-t3-deck --open
-```
-
-- Custom port: `t3-deck --port 3880 --open`
-- Run as a background service (LaunchAgent on macOS / systemd on Linux):
-  ```bash
-  brew services start t3-deck
-  brew services stop t3-deck
-  brew services restart t3-deck
-  ```
-- Customize `PORT`, `HOST`, or `T3_HOME` for the service in `~/.homebrew/services/t3-deck.env`.
-- Upgrade to the latest release: `brew upgrade xxnian95/tap/t3-deck`
-
-### Option 2: npm / npx (macOS / Linux)
-
-Requires **Node.js `>=22.5.0`** (for built-in `node:sqlite`):
-
-```bash
-# Run without global installation
-npx t3-deck --open
-
-# Or install globally
-npm install -g t3-deck
-t3-deck --open
-```
-
-### Option 3: Docker (GHCR Image or Docker Compose)
-
-Pull and run the pre-built multi-arch (`linux/amd64`, `linux/arm64`) hardened image from GitHub Container Registry:
+Pull and run the pre-built multi-arch (linux/amd64 and linux/arm64) hardened image from GitHub Container Registry:
 
 ```bash
 docker run -d \
@@ -71,37 +67,53 @@ docker run -d \
   ghcr.io/xxnian95/t3-deck:latest
 ```
 
-Or build and run locally via Docker Compose (`restart: unless-stopped`, auto-bootstraps with Docker Desktop):
+Or build and run locally via Docker Compose (restart: unless-stopped, auto-bootstraps with Docker Desktop):
 
 ```bash
 ./docker-deploy.sh
 ```
 
-Useful Compose commands (from the repository root):
-
-- Build & start (or rebuild after updates): `docker compose up -d --build`
-- Follow container logs: `docker compose logs -f`
-- Stop & disable auto-restart: `docker compose down`
-
-> **How deep links work in Docker mode**: Because Linux containers cannot invoke your host OS desktop launcher directly, `POST /api/open` returns `{ ok: true, mode: "client", url: "t3code://..." }` and the browser triggers your host `t3code://` handler directly.
-
-### Option 4: Native Node.js (macOS / Linux, from source)
-
-Requires **Node.js `>=22.5.0`** (for built-in `node:sqlite`):
+Useful Compose commands from the repository root:
 
 ```bash
-# Background launcher (macOS / Linux, opens browser automatically)
+# Build and start (or rebuild after updates)
+docker compose up -d --build
+
+# Follow container logs
+docker compose logs -f
+
+# Stop and disable auto-restart
+docker compose down
+```
+
+> **How deep links work in Docker mode**: Because Linux containers cannot invoke your host OS desktop launcher directly, POST /api/open returns a client URL payload (t3code://...) and the browser triggers your host t3code:// handler directly.
+
+### Native Node.js (From Source)
+
+Requires Node.js >= 22.5.0 (for built-in node:sqlite):
+
+```bash
+# Background launcher (macOS and Linux, opens browser automatically)
 ./start.sh
 
-# Or run directly in foreground
+# Or run directly in the foreground
 npm start
 ```
 
-- Start without opening a browser tab: `./start.sh --no-open`
-- Stop background server: `./stop.sh`
-- Custom port: `PORT=3880 ./start.sh`
+Additional source-mode controls:
 
-### Option 5: macOS LaunchAgent (Native Auto-Start Without Docker, from source)
+```bash
+# Start without opening a browser tab
+./start.sh --no-open
+
+# Run on a custom port
+PORT=3880 ./start.sh
+
+# Stop background server
+./stop.sh
+```
+
+### macOS LaunchAgent (From Source)
 
 ```bash
 ./install-launchagent.sh
@@ -154,7 +166,7 @@ npm test
 
 #### Releasing
 
-Pushing a version tag matching `v*` (matching `package.json`'s `version`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to verify checks/tests, create a GitHub Release, publish multi-arch images to `ghcr.io/xxnian95/t3-deck`, publish `t3-deck` to npm with provenance, and bump `xxnian95/homebrew-tap`.
+Pushing a version tag matching v* (matching package.json version) triggers [.github/workflows/release.yml](.github/workflows/release.yml) to verify checks and tests, create a GitHub Release, publish multi-arch images to ghcr.io/xxnian95/t3-deck, bump xxnian95/homebrew-tap, and publish to npm when NPM_TOKEN is configured.
 
 ## Architecture
 
@@ -163,7 +175,7 @@ Pushing a version tag matching `v*` (matching `package.json`'s `version`) trigge
 - [`lib/t3-store.mjs`](lib/t3-store.mjs) — Read-only SQLite store, status classification, unread tracking, and status-entry timestamp computation
 - [`public/index.html`](public/index.html), [`public/app.css`](public/app.css), [`public/app.js`](public/app.js) — Obsidian Glass Studio frontend
 - [`Dockerfile`](Dockerfile), [`compose.yaml`](compose.yaml), [`docker-deploy.sh`](docker-deploy.sh) — Hardened Docker Desktop deployment
-- [`test/t3-store.test.mjs`](test/t3-store.test.mjs) — Unit, synthetic SQLite fixture, and HTTP/SSE integration test suite
+- [test/t3-store.test.mjs](test/t3-store.test.mjs), [test/cli.test.mjs](test/cli.test.mjs) — Unit, CLI, synthetic SQLite fixture, and HTTP/SSE integration test suites
 
 ## License
 
