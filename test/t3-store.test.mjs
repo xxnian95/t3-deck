@@ -19,6 +19,9 @@ import {
   computeFlipDurationMs,
   createStatusOrderTracker,
   sortStickyNotes,
+  normalizeThemePreference,
+  getSystemPrefersDark,
+  resolveTheme,
 } from '../public/app.js';
 
 const REAL_DB = path.join(os.homedir(), '.t3', 'userdata', 'statev2.sqlite');
@@ -1007,5 +1010,47 @@ test('synthetic SQLite fixture works end-to-end across store, HTTP/SSE server, c
     await missingServer.shutdown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
     fs.rmSync(emptyDir, { recursive: true, force: true });
+  }
+});
+
+test('theme helpers resolve auto, manual overrides, and system preferences safely', () => {
+  assert.equal(normalizeThemePreference('auto'), 'auto');
+  assert.equal(normalizeThemePreference('light'), 'light');
+  assert.equal(normalizeThemePreference('dark'), 'dark');
+  for (const invalid of [undefined, null, 'system', '', 123]) {
+    assert.equal(normalizeThemePreference(invalid), 'auto');
+  }
+
+  assert.equal(resolveTheme('auto', true), 'dark');
+  assert.equal(resolveTheme('auto', false), 'light');
+  assert.equal(resolveTheme('light', true), 'light');
+  assert.equal(resolveTheme('light', false), 'light');
+  assert.equal(resolveTheme('dark', true), 'dark');
+  assert.equal(resolveTheme('dark', false), 'dark');
+  assert.equal(resolveTheme('unknown', false), 'light');
+
+  assert.equal(
+    getSystemPrefersDark((q) => ({ matches: q === '(prefers-color-scheme: dark)' })),
+    true
+  );
+  assert.equal(
+    getSystemPrefersDark((q) => ({ matches: q === '(prefers-color-scheme: light)' })),
+    false
+  );
+  assert.equal(getSystemPrefersDark(() => ({ matches: false })), true);
+  assert.equal(getSystemPrefersDark(null), true);
+});
+
+test('public and demo HTML pages expose 3-way Auto/Light/Dark segmented theme control', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '..');
+  for (const relPath of ['public/index.html', 'docs/index.html']) {
+    const html = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
+    assert.ok(html.includes('id="theme-segmented"'), `${relPath} missing #theme-segmented`);
+    assert.ok(html.includes('id="theme-seg-indicator"'), `${relPath} missing #theme-seg-indicator`);
+    assert.ok(html.includes('data-theme-choice="auto"'), `${relPath} missing auto choice`);
+    assert.ok(html.includes('data-theme-choice="light"'), `${relPath} missing light choice`);
+    assert.ok(html.includes('data-theme-choice="dark"'), `${relPath} missing dark choice`);
+    assert.equal(html.includes('id="btn-theme"'), false, `${relPath} still contains #btn-theme`);
+    assert.equal(html.includes('id="theme-icon"'), false, `${relPath} still contains #theme-icon`);
   }
 });
