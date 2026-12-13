@@ -11,6 +11,23 @@
   <meta property="og:url" content="https://xxnian95.github.io/t3-deck/" />
   <meta property="og:image" content="https://raw.githubusercontent.com/xxnian95/t3-deck/main/docs/screenshots/wall-dark.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23080b12'/%3E%3Crect x='5' y='5' width='10' height='10' rx='3' fill='%2322d3ee'/%3E%3Crect x='17' y='5' width='10' height='10' rx='3' fill='%23fbbf24'/%3E%3Crect x='5' y='17' width='10' height='10' rx='3' fill='%2334d399'/%3E%3Crect x='17' y='17' width='10' height='10' rx='3' fill='%23fb7185'/%3E%3C/svg%3E" />
+  <script>
+    (() => {
+      try {
+        const raw = localStorage.getItem('t3-deck:prefs:v3') ?? localStorage.getItem('t3-task-board:prefs:v3');
+        const pref = raw ? JSON.parse(raw)?.theme : 'auto';
+        const mode = pref === 'light' || pref === 'dark' || pref === 'auto' ? pref : 'auto';
+        const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+        const prefersLight = window.matchMedia?.('(prefers-color-scheme: light)').matches;
+        const resolved = mode === 'auto' ? (prefersLight && !prefersDark ? 'light' : 'dark') : mode;
+        document.documentElement.setAttribute('data-theme', resolved);
+        document.documentElement.setAttribute('data-theme-mode', mode);
+      } catch {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        document.documentElement.setAttribute('data-theme-mode', 'auto');
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="./app.css" />
 </head>
 <body>
@@ -168,9 +185,26 @@
             <span id="alerts-icon">🔕</span>
           </button>
 
-          <button type="button" id="btn-theme" class="icon-btn" title="Toggle Dark / Light theme">
-            <span id="theme-icon">☀️</span>
-          </button>
+          <div class="segmented theme-segmented" id="theme-segmented" role="radiogroup" aria-label="Theme mode">
+            <span class="seg-indicator" id="theme-seg-indicator" aria-hidden="true"></span>
+            <button type="button" class="seg-btn theme-seg-btn active" data-theme-choice="auto" role="radio" aria-checked="true" aria-label="Auto (System)" title="Auto (System)">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="2" y="2.5" width="12" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.35"/>
+                <path d="M5.5 13.5H10.5M8 11V13.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <button type="button" class="seg-btn theme-seg-btn" data-theme-choice="light" role="radio" aria-checked="false" aria-label="Light theme" title="Light">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.35"/>
+                <path d="M8 1.75V3.25M8 12.75V14.25M1.75 8H3.25M12.75 8H14.25M3.58 3.58L4.64 4.64M11.36 11.36L12.42 12.42M12.42 3.58L11.36 4.64M4.64 11.36L3.58 12.42" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <button type="button" class="seg-btn theme-seg-btn" data-theme-choice="dark" role="radio" aria-checked="false" aria-label="Dark theme" title="Dark">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M13.2 9.6A5.4 5.4 0 0 1 6.4 2.8a5.5 5.5 0 1 0 6.8 6.8Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
         </div>
       </header>
 

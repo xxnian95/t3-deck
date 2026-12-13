@@ -63,7 +63,7 @@ const state = {
   layout: 'wall', // 'wall' | 'status' | 'project'
   compactNotes: false,
   openTarget: 'desktop', // 'desktop' | 'web' | 'local'
-  theme: 'dark',
+  theme: 'auto', // 'auto' | 'light' | 'dark'
   alertsEnabled: false,
   search: '',
   projectId: 'all',
@@ -90,7 +90,7 @@ const prevCardMeta = new Map();
 const prevCounterValues = new Map();
 let hasCompletedInitialRender = false;
 let hasSyncedRailIndicator = false;
-let hasSyncedSegIndicator = false;
+const syncedSegIndicators = new WeakSet();
 let lastCanvasTitle = null;
 let justExpandedSettled = false;
 let settledCollapsing = false;
@@ -110,6 +110,30 @@ function prefersReducedMotion() {
   );
 }
 
+const VALID_THEMES = ['auto', 'light', 'dark'];
+
+function normalizeThemePreference(value) {
+  return VALID_THEMES.includes(value) ? value : 'auto';
+}
+
+function getSystemPrefersDark(
+  matchMediaFn = typeof window !== 'undefined' ? window.matchMedia?.bind(window) : null
+) {
+  if (typeof matchMediaFn !== 'function') return true;
+  const darkQuery = matchMediaFn('(prefers-color-scheme: dark)');
+  if (darkQuery?.matches) return true;
+  const lightQuery = matchMediaFn('(prefers-color-scheme: light)');
+  if (lightQuery?.matches) return false;
+  return true;
+}
+
+function resolveTheme(themePref, systemPrefersDark = true) {
+  const mode = normalizeThemePreference(themePref);
+  if (mode === 'light') return 'light';
+  if (mode === 'dark') return 'dark';
+  return systemPrefersDark ? 'dark' : 'light';
+}
+
 function loadPrefs() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
@@ -118,7 +142,7 @@ function loadPrefs() {
     if (['wall', 'status', 'project'].includes(p.layout)) state.layout = p.layout;
     if (typeof p.compactNotes === 'boolean') state.compactNotes = p.compactNotes;
     if (['desktop', 'web', 'local'].includes(p.openTarget)) state.openTarget = p.openTarget;
-    if (['dark', 'light'].includes(p.theme)) state.theme = p.theme;
+    if (VALID_THEMES.includes(p.theme)) state.theme = p.theme;
     if (typeof p.alertsEnabled === 'boolean') state.alertsEnabled = p.alertsEnabled;
     if (typeof p.showSubagents === 'boolean') state.showSubagents = p.showSubagents;
     if (typeof p.showSettled === 'boolean') state.showSettled = p.showSettled;
@@ -873,24 +897,26 @@ function syncRailIndicator(instant = false) {
 }
 
 function syncSegmentedIndicator(instant = false) {
-  const indicator = document.getElementById('seg-indicator');
-  const seg = indicator?.parentElement;
-  if (!indicator || !seg) return;
-  const activeBtn = seg.querySelector('.seg-btn.active');
-  if (!activeBtn || activeBtn.offsetWidth === 0) {
-    indicator.style.opacity = '0';
-    return;
+  for (const id of ['seg-indicator', 'theme-seg-indicator']) {
+    const indicator = document.getElementById(id);
+    const seg = indicator?.parentElement;
+    if (!indicator || !seg) continue;
+    const activeBtn = seg.querySelector('.seg-btn.active');
+    if (!activeBtn || activeBtn.offsetWidth === 0) {
+      indicator.style.opacity = '0';
+      continue;
+    }
+    const skipAnim = instant || !syncedSegIndicators.has(indicator) || prefersReducedMotion();
+    if (skipAnim) indicator.classList.add('is-instant');
+    indicator.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
+    indicator.style.width = `${activeBtn.offsetWidth}px`;
+    indicator.style.opacity = '1';
+    if (skipAnim) {
+      void indicator.offsetWidth;
+      indicator.classList.remove('is-instant');
+    }
+    syncedSegIndicators.add(indicator);
   }
-  const skipAnim = instant || !hasSyncedSegIndicator || prefersReducedMotion();
-  if (skipAnim) indicator.classList.add('is-instant');
-  indicator.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
-  indicator.style.width = `${activeBtn.offsetWidth}px`;
-  indicator.style.opacity = '1';
-  if (skipAnim) {
-    void indicator.offsetWidth;
-    indicator.classList.remove('is-instant');
-  }
-  hasSyncedSegIndicator = true;
 }
 
 function renderHeaderStatsAndRail() {
@@ -1572,8 +1598,24 @@ function applyRailState() {
 }
 
 function applyThemeAndPrefsToControls() {
-  document.documentElement.setAttribute('data-theme', state.theme);
-  document.getElementById('theme-icon').textContent = state.theme === 'dark' ? '☀️' : '🌙';
+  const systemPrefersDark = getSystemPrefersDark();
+  const resolvedTheme = resolveTheme(state.theme, systemPrefersDark);
+  document.documentElement.setAttribute('data-theme', resolvedTheme);
+  document.documentElement.setAttribute('data-theme-mode', state.theme);
+
+  const systemLabel = systemPrefersDark ? 'Dark' : 'Light';
+  for (const btn of document.querySelectorAll('.theme-seg-btn[data-theme-choice]')) {
+    const choice = btn.dataset.themeChoice;
+    const isActive = choice === state.theme;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-checked', String(isActive));
+    if (choice === 'auto') {
+      const autoLabel = `Auto (System · ${systemLabel})`;
+      btn.title = autoLabel;
+      btn.setAttribute('aria-label', autoLabel);
+    }
+  }
+
   document.getElementById('open-target-select').value = state.openTarget;
 
   const alertBtn = document.getElementById('btn-alerts');
@@ -1656,7 +1698,7 @@ function toggleRail() {
 
 function bindEvents() {
   document.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-action], [data-kpi], [data-project-id], [data-layout]');
+    const target = e.target.closest('[data-action], [data-kpi], [data-project-id], [data-layout], [data-theme-choice]');
     if (!target) return;
 
     if (target.dataset.action === 'open') {
@@ -1731,6 +1773,16 @@ function bindEvents() {
       savePrefs();
       applyThemeAndPrefsToControls();
       renderBoard();
+      return;
+    }
+
+    if (target.dataset.themeChoice) {
+      const nextTheme = normalizeThemePreference(target.dataset.themeChoice);
+      if (state.theme !== nextTheme) {
+        state.theme = nextTheme;
+        savePrefs();
+        applyThemeAndPrefsToControls();
+      }
     }
   });
 
@@ -1762,11 +1814,36 @@ function bindEvents() {
     savePrefs();
   });
 
-  document.getElementById('btn-theme').addEventListener('click', () => {
-    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+  const themeSegmented = document.getElementById('theme-segmented');
+  themeSegmented?.addEventListener('keydown', (e) => {
+    const focusedChoice = e.target.closest?.('[data-theme-choice]')?.dataset.themeChoice;
+    const idx = Math.max(0, VALID_THEMES.indexOf(focusedChoice ?? state.theme));
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % VALID_THEMES.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + VALID_THEMES.length) % VALID_THEMES.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = VALID_THEMES.length - 1;
+    if (nextIdx === -1) return;
+
+    e.preventDefault();
+    const nextTheme = VALID_THEMES[nextIdx];
+    state.theme = nextTheme;
     savePrefs();
     applyThemeAndPrefsToControls();
+    themeSegmented.querySelector(`[data-theme-choice="${nextTheme}"]`)?.focus();
   });
+
+  const colorSchemeMql = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-color-scheme: dark)') : null;
+  if (colorSchemeMql) {
+    const handleSystemThemeChange = () => {
+      applyThemeAndPrefsToControls();
+    };
+    if (typeof colorSchemeMql.addEventListener === 'function') {
+      colorSchemeMql.addEventListener('change', handleSystemThemeChange);
+    } else if (typeof colorSchemeMql.addListener === 'function') {
+      colorSchemeMql.addListener(handleSystemThemeChange);
+    }
+  }
 
   document.getElementById('btn-alerts').addEventListener('click', async () => {
     state.alertsEnabled = !state.alertsEnabled;
