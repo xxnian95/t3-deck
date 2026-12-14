@@ -445,6 +445,19 @@ test('stripMarkdownPreview & escapeHtml sanitize and truncate cleanly', () => {
   assert.ok(truncated.length <= 40);
   assert.ok(truncated.endsWith('…'));
 
+  assert.equal(stripMarkdownPreview('See [wiki](https://en.wikipedia.org/wiki/Foo_(bar)) ok'), 'See wiki ok');
+  assert.equal(stripMarkdownPreview('Img: ![alt](https://example.com/a.png)!'), 'Img: alt!');
+
+  const unclosedLink = `[link](https://example.com/${'a'.repeat(500)}`;
+  const repeatedUnclosed = `${'[x]('.repeat(200)}${'a'.repeat(200)}`;
+  const t0 = performance.now();
+  const unclosedOut = stripMarkdownPreview(unclosedLink, 80);
+  const repeatedOut = stripMarkdownPreview(repeatedUnclosed, 80);
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 50, `Expected linear-time link stripping < 50ms, got ${elapsedMs.toFixed(2)}ms`);
+  assert.ok(unclosedOut.length > 0 && unclosedOut.length <= 80);
+  assert.ok(repeatedOut.length > 0 && repeatedOut.length <= 80);
+
   assert.equal(escapeHtml('<script>alert("x")</script>'), '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
 });
 
