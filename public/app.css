@@ -1035,10 +1035,9 @@ a:hover {
   max-width: 100%;
 }
 .project-board.is-horizontal.is-nowrap .sticky-grid {
-  display: grid;
-  grid-auto-flow: column;
-  grid-template-columns: none;
-  grid-auto-columns: 296px;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   gap: 15px;
   align-items: stretch;
   overflow-x: auto;
@@ -1050,9 +1049,16 @@ a:hover {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
+.project-board.is-horizontal.is-nowrap .sticky-grid > .sticky-note {
+  flex: 0 0 296px;
+  width: 296px;
+}
 .project-board.is-horizontal.is-nowrap .sticky-grid.is-compact {
-  grid-auto-columns: 242px;
   gap: 11px;
+}
+.project-board.is-horizontal.is-nowrap .sticky-grid.is-compact > .sticky-note {
+  flex: 0 0 242px;
+  width: 242px;
 }
 
 .project-board.is-vertical.is-wrap {
@@ -1106,41 +1112,53 @@ a:hover {
 
 .project-board.is-vertical .shelf-header {
   flex-shrink: 0;
-  flex-wrap: wrap;
-  row-gap: 4px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
   padding-bottom: 8px;
 }
 .project-board.is-vertical .shelf-title-wrap {
   min-width: 0;
-  flex: 1 1 auto;
+  width: 100%;
+  justify-content: space-between;
 }
 .project-board.is-vertical .shelf-title-wrap h2 {
+  flex: 1 1 auto;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
 }
+.project-board.is-vertical .shelf-count {
+  flex-shrink: 0;
+}
 .project-board.is-vertical .shelf-hint {
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .project-board.is-vertical .sticky-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: 12px;
+  flex: 1 1 auto;
   overflow-y: auto;
   overflow-x: hidden;
   min-height: 0;
-  padding: 4px 2px 6px;
-  margin: -4px -2px -2px;
+  padding: 4px 6px 10px 2px;
+  margin: -4px -4px -2px -2px;
   overscroll-behavior-y: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
 .project-board.is-vertical .sticky-grid.is-compact {
-  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
+}
+.project-board.is-vertical .sticky-grid > .sticky-note {
+  flex: 0 0 auto;
+  width: 100%;
 }
 
 .project-board.is-horizontal.is-nowrap .sticky-grid::-webkit-scrollbar,
@@ -2104,13 +2122,13 @@ a:hover {
   .sticky-grid.is-compact {
     grid-template-columns: 1fr;
   }
-  .project-board.is-horizontal.is-nowrap .sticky-grid {
-    grid-template-columns: none;
-    grid-auto-columns: min(82vw, 280px);
+  .project-board.is-horizontal.is-nowrap .sticky-grid > .sticky-note {
+    flex: 0 0 min(82vw, 280px);
+    width: min(82vw, 280px);
   }
-  .project-board.is-horizontal.is-nowrap .sticky-grid.is-compact {
-    grid-template-columns: none;
-    grid-auto-columns: min(74vw, 236px);
+  .project-board.is-horizontal.is-nowrap .sticky-grid.is-compact > .sticky-note {
+    flex: 0 0 min(74vw, 236px);
+    width: min(74vw, 236px);
   }
   .project-board.is-vertical.is-wrap,
   .project-board.is-vertical.is-wrap.is-compact {

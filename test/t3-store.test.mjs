@@ -1149,6 +1149,9 @@ test('public and demo HTML/CSS expose By Project orientation and no-wrap control
   for (const relPath of ['public/app.css', 'docs/app.css']) {
     const css = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
     assert.ok(css.includes('.project-board.is-horizontal.is-nowrap'), `${relPath} missing .project-board.is-horizontal.is-nowrap`);
+    assert.ok(css.includes('.project-board.is-horizontal.is-nowrap .sticky-grid > .sticky-note'), `${relPath} missing horizontal no-wrap flex card rule`);
     assert.ok(css.includes('.project-board.is-vertical'), `${relPath} missing .project-board.is-vertical`);
+    assert.ok(css.includes('.project-board.is-vertical .sticky-grid > .sticky-note'), `${relPath} missing vertical flex card rule`);
+    assert.ok(css.includes('flex: 0 0 auto;'), `${relPath} missing flex: 0 0 auto; non-shrinking vertical card rule`);
   }
 });
