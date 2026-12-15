@@ -19,6 +19,9 @@ import {
   computeFlipDurationMs,
   createStatusOrderTracker,
   sortStickyNotes,
+  normalizeProjectOrientation,
+  normalizeProjectWrap,
+  getProjectLayoutClasses,
   normalizeThemePreference,
   getSystemPrefersDark,
   resolveTheme,
@@ -1065,5 +1068,90 @@ test('public and demo HTML pages expose 3-way Auto/Light/Dark segmented theme co
     assert.ok(html.includes('data-theme-choice="dark"'), `${relPath} missing dark choice`);
     assert.equal(html.includes('id="btn-theme"'), false, `${relPath} still contains #btn-theme`);
     assert.equal(html.includes('id="theme-icon"'), false, `${relPath} still contains #theme-icon`);
+  }
+});
+
+test('By Project layout helpers normalize orientation/wrap and map all 2x2 combinations', () => {
+  assert.equal(normalizeProjectOrientation('horizontal'), 'horizontal');
+  assert.equal(normalizeProjectOrientation('vertical'), 'vertical');
+  for (const invalid of [undefined, null, 'diagonal', '', 123]) {
+    assert.equal(normalizeProjectOrientation(invalid), 'horizontal');
+  }
+
+  assert.equal(normalizeProjectWrap(true), true);
+  assert.equal(normalizeProjectWrap(false), false);
+  for (const invalid of [undefined, null, 'false', 0, 1]) {
+    assert.equal(normalizeProjectWrap(invalid), true);
+  }
+
+  assert.deepEqual(
+    getProjectLayoutClasses({ orientation: 'horizontal', wrap: true, compact: false }),
+    {
+      orientation: 'horizontal',
+      wrap: true,
+      boardClass: 'project-board is-horizontal is-wrap',
+      shelfClass: 'note-shelf project-shelf',
+    }
+  );
+  assert.deepEqual(
+    getProjectLayoutClasses({ orientation: 'horizontal', wrap: false, compact: false }),
+    {
+      orientation: 'horizontal',
+      wrap: false,
+      boardClass: 'project-board is-horizontal is-nowrap',
+      shelfClass: 'note-shelf project-shelf',
+    }
+  );
+  assert.deepEqual(
+    getProjectLayoutClasses({ orientation: 'vertical', wrap: true, compact: true }),
+    {
+      orientation: 'vertical',
+      wrap: true,
+      boardClass: 'project-board is-vertical is-wrap is-compact',
+      shelfClass: 'note-shelf project-shelf',
+    }
+  );
+  assert.deepEqual(
+    getProjectLayoutClasses({ orientation: 'vertical', wrap: false, compact: true }),
+    {
+      orientation: 'vertical',
+      wrap: false,
+      boardClass: 'project-board is-vertical is-nowrap is-compact',
+      shelfClass: 'note-shelf project-shelf',
+    }
+  );
+  assert.deepEqual(getProjectLayoutClasses(), {
+    orientation: 'horizontal',
+    wrap: true,
+    boardClass: 'project-board is-horizontal is-wrap',
+    shelfClass: 'note-shelf project-shelf',
+  });
+});
+
+test('public and demo HTML/CSS expose By Project orientation and no-wrap controls & rules', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '..');
+  for (const relPath of ['public/index.html', 'docs/index.html']) {
+    const html = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
+    for (const token of [
+      'id="project-layout-controls"',
+      'id="project-orient-segmented"',
+      'id="project-orient-seg-indicator"',
+      'data-project-orientation="horizontal"',
+      'data-project-orientation="vertical"',
+      'id="btn-project-nowrap"',
+      'id="rail-project-options"',
+      'id="toggle-project-nowrap"',
+      'id="project-orientation-select"',
+    ]) {
+      assert.ok(html.includes(token), `${relPath} missing ${token}`);
+    }
+  }
+  for (const relPath of ['public/app.css', 'docs/app.css']) {
+    const css = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
+    assert.ok(css.includes('.project-board.is-horizontal.is-nowrap'), `${relPath} missing .project-board.is-horizontal.is-nowrap`);
+    assert.ok(css.includes('.project-board.is-horizontal.is-nowrap .sticky-grid > .sticky-note'), `${relPath} missing horizontal no-wrap flex card rule`);
+    assert.ok(css.includes('.project-board.is-vertical'), `${relPath} missing .project-board.is-vertical`);
+    assert.ok(css.includes('.project-board.is-vertical .sticky-grid > .sticky-note'), `${relPath} missing vertical flex card rule`);
+    assert.ok(css.includes('flex: 0 0 auto;'), `${relPath} missing flex: 0 0 auto; non-shrinking vertical card rule`);
   }
 });

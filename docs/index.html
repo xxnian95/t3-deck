@@ -131,6 +131,21 @@
           <span class="switch-dot" aria-hidden="true"></span>
         </button>
 
+        <div class="rail-project-options hidden" id="rail-project-options">
+          <div class="rail-subheading">By Project</div>
+          <button type="button" class="rail-toggle" id="toggle-project-nowrap" aria-pressed="false" title="Do not wrap — keep each project on a single scrollable strip">
+            <span>No wrap</span>
+            <span class="switch-dot" aria-hidden="true"></span>
+          </button>
+          <label class="rail-select" title="Arrange project groups horizontally or vertically">
+            <span>Direction</span>
+            <select id="project-orientation-select" aria-label="Project group direction">
+              <option value="horizontal">Horizontal</option>
+              <option value="vertical">Vertical</option>
+            </select>
+          </label>
+        </div>
+
         <label class="rail-select" title="Where clicking a note opens it">
           <span>Open in</span>
           <select id="open-target-select" aria-label="Open thread target">
@@ -178,7 +193,33 @@
             <span class="seg-indicator" id="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn active" data-layout="wall" title="Unified sticky-note wall sorted by priority (1)">All Notes</button>
             <button type="button" class="seg-btn" data-layout="status" title="Horizontal shelves grouped by status color (2)">By Status</button>
-            <button type="button" class="seg-btn" data-layout="project" title="Horizontal shelves grouped by project (3)">By Project</button>
+            <button type="button" class="seg-btn" data-layout="project" title="Shelves or columns grouped by project (3)">By Project</button>
+          </div>
+
+          <div class="project-layout-controls hidden" id="project-layout-controls" role="group" aria-label="By Project layout options">
+            <div class="segmented project-orient-segmented" id="project-orient-segmented" role="radiogroup" aria-label="Project orientation">
+              <span class="seg-indicator" id="project-orient-seg-indicator" aria-hidden="true"></span>
+              <button type="button" class="seg-btn icon-seg-btn active" data-project-orientation="horizontal" role="radio" aria-checked="true" aria-label="Horizontal project rows" title="Horizontal rows — one row per project">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="1.75" y="2.25" width="12.5" height="4.5" rx="1.25" stroke="currentColor" stroke-width="1.35"/>
+                  <rect x="1.75" y="9.25" width="12.5" height="4.5" rx="1.25" stroke="currentColor" stroke-width="1.35"/>
+                </svg>
+              </button>
+              <button type="button" class="seg-btn icon-seg-btn" data-project-orientation="vertical" role="radio" aria-checked="false" aria-label="Vertical project columns" title="Vertical columns — one column per project">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2.25" y="1.75" width="4.5" height="12.5" rx="1.25" stroke="currentColor" stroke-width="1.35"/>
+                  <rect x="9.25" y="1.75" width="4.5" height="12.5" rx="1.25" stroke="currentColor" stroke-width="1.35"/>
+                </svg>
+              </button>
+            </div>
+
+            <button type="button" id="btn-project-nowrap" class="icon-btn project-nowrap-btn" aria-pressed="false" title="Do not wrap — keep each project on a single scrollable strip">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2 5H13.5M10.75 2.5L13.5 5L10.75 7.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M2 11H13.5M10.75 8.5L13.5 11L10.75 13.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>No wrap</span>
+            </button>
           </div>
 
           <button type="button" id="btn-alerts" class="icon-btn" title="Toggle sound & desktop notifications on status changes" aria-pressed="false">
