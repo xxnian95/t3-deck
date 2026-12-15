@@ -61,6 +61,8 @@ const KPI_TITLES = {
 const state = {
   snapshot: null,
   layout: 'wall', // 'wall' | 'status' | 'project'
+  projectOrientation: 'horizontal', // 'horizontal' | 'vertical'
+  projectWrap: true, // true = wrap, false = do not wrap
   compactNotes: false,
   openTarget: 'desktop', // 'desktop' | 'web' | 'local'
   theme: 'auto', // 'auto' | 'light' | 'dark'
@@ -92,6 +94,7 @@ let hasCompletedInitialRender = false;
 let hasSyncedRailIndicator = false;
 const syncedSegIndicators = new WeakSet();
 let lastCanvasTitle = null;
+let lastProjectRenderMode = null;
 let justExpandedSettled = false;
 let settledCollapsing = false;
 let activePointerNote = null;
@@ -111,6 +114,32 @@ function prefersReducedMotion() {
 }
 
 const VALID_THEMES = ['auto', 'light', 'dark'];
+const VALID_PROJECT_ORIENTATIONS = ['horizontal', 'vertical'];
+
+function normalizeProjectOrientation(value) {
+  return value === 'vertical' ? 'vertical' : 'horizontal';
+}
+
+function normalizeProjectWrap(value) {
+  return typeof value === 'boolean' ? value : true;
+}
+
+function getProjectLayoutClasses({ orientation = 'horizontal', wrap = true, compact = false } = {}) {
+  const normOrientation = normalizeProjectOrientation(orientation);
+  const normWrap = normalizeProjectWrap(wrap);
+  const boardClasses = [
+    'project-board',
+    normOrientation === 'vertical' ? 'is-vertical' : 'is-horizontal',
+    normWrap ? 'is-wrap' : 'is-nowrap',
+  ];
+  if (compact) boardClasses.push('is-compact');
+  return {
+    orientation: normOrientation,
+    wrap: normWrap,
+    boardClass: boardClasses.join(' '),
+    shelfClass: 'note-shelf project-shelf',
+  };
+}
 
 function normalizeThemePreference(value) {
   return VALID_THEMES.includes(value) ? value : 'auto';
@@ -140,6 +169,8 @@ function loadPrefs() {
     if (!raw) return;
     const p = JSON.parse(raw);
     if (['wall', 'status', 'project'].includes(p.layout)) state.layout = p.layout;
+    if (VALID_PROJECT_ORIENTATIONS.includes(p.projectOrientation)) state.projectOrientation = p.projectOrientation;
+    if (typeof p.projectWrap === 'boolean') state.projectWrap = p.projectWrap;
     if (typeof p.compactNotes === 'boolean') state.compactNotes = p.compactNotes;
     if (['desktop', 'web', 'local'].includes(p.openTarget)) state.openTarget = p.openTarget;
     if (VALID_THEMES.includes(p.theme)) state.theme = p.theme;
@@ -160,6 +191,8 @@ function savePrefs() {
       STORAGE_KEY,
       JSON.stringify({
         layout: state.layout,
+        projectOrientation: state.projectOrientation,
+        projectWrap: state.projectWrap,
         compactNotes: state.compactNotes,
         openTarget: state.openTarget,
         theme: state.theme,
@@ -735,13 +768,13 @@ function makeGridNode(threads, renderedEntries, forceCompact = false) {
   return grid;
 }
 
-function makeShelfHeaderNode({ swatchClass = null, title, count, hint }) {
+function makeShelfHeaderNode({ swatchClass = null, title, titleText = null, count, hint }) {
   const header = document.createElement('div');
   header.className = 'shelf-header';
   header.innerHTML = `
     <div class="shelf-title-wrap">
       ${swatchClass ? `<span class="kpi-swatch ${escapeHtml(swatchClass)}"></span>` : ''}
-      <h2>${title}</h2>
+      <h2${titleText ? ` title="${escapeHtml(titleText)}"` : ''}>${title}</h2>
       <span class="shelf-count">${count}</span>
     </div>
     <span class="shelf-hint">${escapeHtml(hint)}</span>
@@ -796,8 +829,15 @@ function buildByProjectNodes(threads, renderedEntries) {
   }
 
   const ordered = Array.from(groups.entries()).sort((a, b) => compareStickyNotes(a[1][0], b[1][0]));
+  const layoutClasses = getProjectLayoutClasses({
+    orientation: state.projectOrientation,
+    wrap: state.projectWrap,
+    compact: state.compactNotes,
+  });
+  const board = document.createElement('div');
+  board.className = layoutClasses.boardClass;
 
-  return ordered.map(([projTitle, items]) => {
+  for (const [projTitle, items] of ordered) {
     const workCnt = items.filter((i) => getVisualStatus(i) === 'working' || getVisualStatus(i) === 'attention').length;
     const unreadCnt = items.filter((i) => getVisualStatus(i) === 'done-unread').length;
     const hints = [];
@@ -805,17 +845,20 @@ function buildByProjectNodes(threads, renderedEntries) {
     if (unreadCnt > 0) hints.push(`${unreadCnt} unread`);
 
     const shelf = document.createElement('section');
-    shelf.className = 'note-shelf';
+    shelf.className = layoutClasses.shelfClass;
+    shelf.dataset.projectKey = projTitle;
     shelf.appendChild(
       makeShelfHeaderNode({
         title: `📁 ${escapeHtml(projTitle)}`,
+        titleText: projTitle,
         count: items.length,
         hint: hints.join(' · ') || 'All caught up',
       })
     );
     shelf.appendChild(makeGridNode(items, renderedEntries));
-    return shelf;
-  });
+    board.appendChild(shelf);
+  }
+  return [board];
 }
 
 function buildSettledTrayNode(settledThreads, renderedEntries) {
@@ -897,13 +940,14 @@ function syncRailIndicator(instant = false) {
 }
 
 function syncSegmentedIndicator(instant = false) {
-  for (const id of ['seg-indicator', 'theme-seg-indicator']) {
+  for (const id of ['seg-indicator', 'project-orient-seg-indicator', 'theme-seg-indicator']) {
     const indicator = document.getElementById(id);
     const seg = indicator?.parentElement;
     if (!indicator || !seg) continue;
     const activeBtn = seg.querySelector('.seg-btn.active');
     if (!activeBtn || activeBtn.offsetWidth === 0) {
       indicator.style.opacity = '0';
+      syncedSegIndicators.delete(indicator);
       continue;
     }
     const skipAnim = instant || !syncedSegIndicators.has(indicator) || prefersReducedMotion();
@@ -1034,6 +1078,7 @@ function renderHeaderStatsAndRail() {
   syncToggle('toggle-settled', state.showSettled);
   syncToggle('toggle-subagents', state.showSubagents);
   syncToggle('toggle-archived', state.showArchived);
+  syncToggle('toggle-project-nowrap', !state.projectWrap);
 
   const hasFilters = Boolean(state.search || state.projectId !== 'all' || state.kpiFilter !== 'active');
   document.getElementById('btn-reset-filters').classList.toggle('hidden', !hasFilters);
@@ -1136,7 +1181,45 @@ function renderBoard() {
     }
   }
 
+  const projectRenderMode = state.layout === 'project'
+    ? `project:${state.projectOrientation}:${state.projectWrap}`
+    : null;
+  let savedBoardScrollLeft = 0;
+  const savedGridScrolls = new Map();
+  if (projectRenderMode && lastProjectRenderMode === projectRenderMode) {
+    const prevBoard = container.querySelector('.project-board');
+    if (prevBoard) {
+      savedBoardScrollLeft = prevBoard.scrollLeft;
+      for (const shelf of prevBoard.querySelectorAll('.project-shelf[data-project-key]')) {
+        const grid = shelf.querySelector('.sticky-grid');
+        if (grid && (grid.scrollLeft > 0 || grid.scrollTop > 0)) {
+          savedGridScrolls.set(shelf.dataset.projectKey, {
+            scrollLeft: grid.scrollLeft,
+            scrollTop: grid.scrollTop,
+          });
+        }
+      }
+    }
+  }
+
   container.replaceChildren(...nodes);
+
+  if (projectRenderMode && lastProjectRenderMode === projectRenderMode) {
+    const nextBoard = container.querySelector('.project-board');
+    if (nextBoard) {
+      if (savedBoardScrollLeft > 0) nextBoard.scrollLeft = savedBoardScrollLeft;
+      for (const shelf of nextBoard.querySelectorAll('.project-shelf[data-project-key]')) {
+        const saved = savedGridScrolls.get(shelf.dataset.projectKey);
+        if (!saved) continue;
+        const grid = shelf.querySelector('.sticky-grid');
+        if (grid) {
+          if (saved.scrollLeft > 0) grid.scrollLeft = saved.scrollLeft;
+          if (saved.scrollTop > 0) grid.scrollTop = saved.scrollTop;
+        }
+      }
+    }
+  }
+  lastProjectRenderMode = projectRenderMode;
 
   // Step C (Interruptible Two-Tier FLIP + Elevation + Spatial Entrance + Morph Sheen)
   if (!prefersReducedMotion()) {
@@ -1626,6 +1709,38 @@ function applyThemeAndPrefsToControls() {
   for (const btn of document.querySelectorAll('.seg-btn[data-layout]')) {
     btn.classList.toggle('active', btn.dataset.layout === state.layout);
   }
+
+  const isProjectLayout = state.layout === 'project';
+  document.getElementById('project-layout-controls')?.classList.toggle('hidden', !isProjectLayout);
+  document.getElementById('rail-project-options')?.classList.toggle('hidden', !isProjectLayout);
+
+  for (const btn of document.querySelectorAll('[data-project-orientation]')) {
+    const isActive = btn.dataset.projectOrientation === state.projectOrientation;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-checked', String(isActive));
+  }
+
+  const noWrap = !state.projectWrap;
+  const noWrapTitle = state.projectOrientation === 'vertical'
+    ? 'Do not wrap — single horizontal Kanban strip of project columns'
+    : 'Do not wrap — one row per project, scroll right for older threads';
+  const topNoWrapBtn = document.getElementById('btn-project-nowrap');
+  if (topNoWrapBtn) {
+    topNoWrapBtn.classList.toggle('active', noWrap);
+    topNoWrapBtn.setAttribute('aria-pressed', String(noWrap));
+    topNoWrapBtn.title = noWrapTitle;
+  }
+  const railNoWrapBtn = document.getElementById('toggle-project-nowrap');
+  if (railNoWrapBtn) {
+    railNoWrapBtn.classList.toggle('active', noWrap);
+    railNoWrapBtn.setAttribute('aria-pressed', String(noWrap));
+    railNoWrapBtn.title = noWrapTitle;
+  }
+  const orientSelect = document.getElementById('project-orientation-select');
+  if (orientSelect) {
+    orientSelect.value = state.projectOrientation;
+  }
+
   applyRailState();
   syncSegmentedIndicator();
 }
@@ -1698,7 +1813,7 @@ function toggleRail() {
 
 function bindEvents() {
   document.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-action], [data-kpi], [data-project-id], [data-layout], [data-theme-choice]');
+    const target = e.target.closest('[data-action], [data-kpi], [data-project-id], [data-layout], [data-project-orientation], [data-theme-choice]');
     if (!target) return;
 
     if (target.dataset.action === 'open') {
@@ -1776,6 +1891,17 @@ function bindEvents() {
       return;
     }
 
+    if (target.dataset.projectOrientation) {
+      const nextOrientation = normalizeProjectOrientation(target.dataset.projectOrientation);
+      if (state.projectOrientation !== nextOrientation) {
+        state.projectOrientation = nextOrientation;
+        savePrefs();
+        applyThemeAndPrefsToControls();
+        renderBoard();
+      }
+      return;
+    }
+
     if (target.dataset.themeChoice) {
       const nextTheme = normalizeThemePreference(target.dataset.themeChoice);
       if (state.theme !== nextTheme) {
@@ -1812,6 +1938,44 @@ function bindEvents() {
   document.getElementById('open-target-select').addEventListener('change', (e) => {
     state.openTarget = e.target.value;
     savePrefs();
+  });
+
+  const toggleProjectWrap = () => {
+    state.projectWrap = !state.projectWrap;
+    savePrefs();
+    applyThemeAndPrefsToControls();
+    renderBoard();
+  };
+  document.getElementById('btn-project-nowrap')?.addEventListener('click', toggleProjectWrap);
+  document.getElementById('toggle-project-nowrap')?.addEventListener('click', toggleProjectWrap);
+  document.getElementById('project-orientation-select')?.addEventListener('change', (e) => {
+    const nextOrientation = normalizeProjectOrientation(e.target.value);
+    if (state.projectOrientation !== nextOrientation) {
+      state.projectOrientation = nextOrientation;
+      savePrefs();
+      applyThemeAndPrefsToControls();
+      renderBoard();
+    }
+  });
+
+  const projectOrientSegmented = document.getElementById('project-orient-segmented');
+  projectOrientSegmented?.addEventListener('keydown', (e) => {
+    const focusedChoice = e.target.closest?.('[data-project-orientation]')?.dataset.projectOrientation;
+    const idx = Math.max(0, VALID_PROJECT_ORIENTATIONS.indexOf(focusedChoice ?? state.projectOrientation));
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % VALID_PROJECT_ORIENTATIONS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + VALID_PROJECT_ORIENTATIONS.length) % VALID_PROJECT_ORIENTATIONS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = VALID_PROJECT_ORIENTATIONS.length - 1;
+    if (nextIdx === -1) return;
+
+    e.preventDefault();
+    const nextOrientation = VALID_PROJECT_ORIENTATIONS[nextIdx];
+    state.projectOrientation = nextOrientation;
+    savePrefs();
+    applyThemeAndPrefsToControls();
+    renderBoard();
+    projectOrientSegmented.querySelector(`[data-project-orientation="${nextOrientation}"]`)?.focus();
   });
 
   const themeSegmented = document.getElementById('theme-segmented');
